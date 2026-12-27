@@ -1,0 +1,79 @@
+RAZORPAY SETUP
+
+This project creates Razorpay orders and fixed-amount, single-use UPI QR codes on a Supabase Edge Function. It verifies payments server-side; the browser never receives the Razorpay secret. A successful QR payment is confirmed by a signed Razorpay webhook before the order is marked paid.
+
+## 1. Prepare the merchant account
+
+1. Finish Razorpay merchant KYC and add the bank account that should receive settlements in the Razorpay Dashboard.
+2. Enable UPI and the QR Code feature for the account. QR API access may require Razorpay to enable it for the merchant.
+3. Start with **Test Mode** and create a Key ID and Key Secret. Do not send either value in chat, add them to the website, or commit them to source control.
+4. Configure settlement timing in Razorpay. The application cannot direct funds to an arbitrary UPI ID or guarantee immediate bank credit; Razorpay settles to the merchant bank account under its settlement rules.
+5. Configure and verify the merchant/beneficiary display name and UPI VPA through Razorpay's merchant onboarding. The website cannot mask or override the name registered to the receiving account.
+
+## 2. Apply the latest database setup
+
+Run the current `supabase-setup.sql` in Supabase **SQL Editor** before deploying. It adds Razorpay QR ID storage, the coupon name/minimum-purchase fields, and updates the trusted checkout function to enforce coupons against live server-calculated prices. Do not drop or recreate existing tables.
+
+If you need to apply only the QR-ID storage addition separately, use:
+
+```sql
+alter table public.payments add column if not exists provider_qr_code_id text;
+create unique index if not exists payments_provider_qr_code_id_unique_idx
+  on public.payments (provider_qr_code_id)
+  where provider_qr_code_id is not null;
+```
+
+It is safe to run again. Do not drop or recreate the payments table.
+
+## 3. Add server-side secrets
+
+In Supabase Dashboard → **Project Settings → Edge Functions → Secrets**, set:
+
+- `RAZORPAY_KEY_ID` — test key for testing; replace with the live key only after test checkout succeeds.
+- `RAZORPAY_KEY_SECRET` — corresponding secret.
+- `RAZORPAY_WEBHOOK_SECRET` — a new signing secret you choose when creating the Razorpay webhook. This is separate from the Key Secret.
+- `SOVA_SHIPPING_FEE_PAISE` — shipping charge in paise (for example `0` or `9900`).
+- `SOVA_FREE_SHIPPING_THRESHOLD_PAISE` — free-shipping subtotal threshold in paise (for example `199900`).
+
+Supabase provides the function's Supabase URL, anon key and service-role key as Edge Function environment variables. Never add the service-role key to client code. Do not paste secrets into a chat or a committed `.env` file.
+
+The root `.env` file is gitignored and is for local testing only. To serve the Edge Function locally, pass it with `supabase functions serve razorpay-checkout --env-file .env`; also provide the shipping configuration listed above. For the hosted site, configure secrets in the Supabase Dashboard as described above—Firebase Hosting does not run these API endpoints.
+
+## 4. Deploy the payment function
+
+From the project directory, link the Supabase CLI to the correct project, then deploy:
+
+```powershell
+supabase login
+supabase link --project-ref YOUR_PROJECT_REF
+supabase functions deploy razorpay-checkout --no-verify-jwt
+```
+
+`--no-verify-jwt` is required because Razorpay webhooks do not send a Supabase user JWT. The function verifies the Razorpay webhook HMAC itself. Customer checkout and order-status requests still require a valid Supabase access token and verify its user server-side.
+
+## 5. Register the Razorpay webhook
+
+In Razorpay Dashboard → **Account & Settings → Webhooks**, add:
+
+```text
+https://YOUR_PROJECT_REF.supabase.co/functions/v1/razorpay-checkout
+```
+
+Use the exact same value for `RAZORPAY_WEBHOOK_SECRET` in Supabase and select these events:
+
+- `payment.captured`
+- `payment.failed`
+- `qr_code.credited`
+- `refund.processed`
+
+Save the webhook and keep its secret private. The endpoint accepts only a valid Razorpay signature.
+
+## 6. Test before switching live
+
+1. Confirm the database migration and function deployment completed successfully.
+2. Sign in to the storefront, add an item to your bag, choose a delivery address, and click **Continue to Razorpay Checkout**. In Razorpay **Test Mode**, complete a low-value Standard Checkout payment using one of the methods offered in the Razorpay modal; also test a failed payment and dismissing the modal. The Checkout handler submits the payment IDs and signature to the Edge Function, which validates the signature and payment with Razorpay before confirming the order. The storefront does not offer a separate UPI QR checkout button.
+3. Confirm the signed `payment.captured` or `qr_code.credited` webhook reaches Supabase and the corresponding order becomes **Paid**. The storefront checks the order status securely while the QR screen is open.
+4. Test a failed payment, a customer-cancelled QR, a QR that reaches the 2-minute timeout, and an admin refund. Confirm inventory is released, failed/expired orders appear in the customer's order history, and refund state updates after Razorpay's `refund.processed` webhook.
+5. Only after successful tests, add the Live Mode Key ID and Key Secret as Supabase function secrets, and register the webhook in Live Mode with the matching webhook secret.
+
+If QR creation returns a Razorpay feature/permission error, ask Razorpay to enable QR Codes for the merchant account. Do not work around the denial by generating an unverified QR locally.

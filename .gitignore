@@ -1,0 +1,10 @@
+razorpay-secret.txt
+.env
+.env.*
+/lib/
+/.firebase/
+/firebase-debug.log
+/firebase-debug.*.log
+/supabase/.temp/
+/supabase/.branches/
+/lib/razorpay.txt

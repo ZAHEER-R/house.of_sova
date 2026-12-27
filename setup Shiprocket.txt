@@ -1,0 +1,39 @@
+SHIPROCKET SETUP
+
+The `shiprocket-tracking` Supabase Edge Function fetches real carrier tracking data using Shiprocket's API. Customers can enter a valid AWB on the Track page without signing in; the server returns Shiprocket's status, ETA, tracking link and reported scan timeline. For an order-ID lookup, the customer must sign in and own that order. Public AWB lookups do not reveal customer/order details or write an unregistered shipment to the database. The function records only carrier events for shipments already registered in Sova.
+
+## 1. Prepare Shiprocket
+
+1. Create and verify the Shiprocket account and complete any required business setup.
+2. Confirm that the account can use the external API and that the entered AWB belongs to a shipment visible to that account.
+3. Use a test shipment/AWB when testing. Tracking results may legitimately be empty until the carrier posts its first scan.
+
+## 2. Configure server-only credentials
+
+In Supabase Dashboard → **Project Settings → Edge Functions → Secrets**, add:
+
+- `SHIPROCKET_EMAIL` — the email used by the Shiprocket API account.
+- `SHIPROCKET_PASSWORD` — the corresponding Shiprocket account password.
+
+These are used only by the Edge Function to request a Shiprocket API token. Never put them in `app.js`, `supabase-config.js`, browser storage, or a committed `.env` file. Do not send them in chat.
+
+## 3. Deploy the function
+
+From the project directory, link the Supabase CLI to the correct project if it is not linked already, then deploy:
+
+```powershell
+supabase login
+supabase link --project-ref YOUR_PROJECT_REF
+supabase functions deploy shiprocket-tracking
+```
+
+Keep normal Supabase JWT verification enabled; do **not** deploy it with `--no-verify-jwt`. The storefront sends the public anon key for public AWB lookups, while order-ID lookups additionally require and verify the signed-in customer's session.
+
+## 4. Connect an order and verify tracking
+
+1. Place an order using the Razorpay test flow, or use an existing order in the admin panel.
+2. In **Admin → Orders**, save the actual courier name and AWB/consignment number on Sova orders so carrier events can also be attached to their shipment timeline.
+3. Open the storefront's **Track** page and enter either the AWB (no customer sign-in required) or the Sova order ID (customer sign-in required). Results appear below the form; the page displays only carrier-reported tracking information.
+4. Check Supabase Edge Function logs if a carrier lookup fails. Check Shiprocket's account/dashboard for invalid AWBs, API access, or shipments not yet visible to the API.
+
+No Shiprocket secret is needed in the storefront. If Shiprocket changes its authentication/API requirements, update and redeploy the Edge Function rather than moving credentials into the browser.
