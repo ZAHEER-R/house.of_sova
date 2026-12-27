@@ -1,4 +1,6 @@
-SHIPROCKET SETUP
+LEGACY: SHIPROCKET SETUP
+
+The storefront now uses TrackCourier. Follow `setup TrackCourier.txt` to configure the active tracking integration. This guide applies only to the legacy Shiprocket Edge Function.
 
 The `shiprocket-tracking` Supabase Edge Function fetches real carrier tracking data using Shiprocket's API. Customers can enter a valid AWB on the Track page without signing in; the server returns Shiprocket's status, ETA, tracking link and reported scan timeline. For an order-ID lookup, the customer must sign in and own that order. Public AWB lookups do not reveal customer/order details or write an unregistered shipment to the database. The function records only carrier events for shipments already registered in Sova.
 

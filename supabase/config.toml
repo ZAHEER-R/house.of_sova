@@ -3,3 +3,6 @@ verify_jwt = false
 
 [functions.shiprocket-tracking]
 verify_jwt = false
+
+[functions.trackcourier-tracking]
+verify_jwt = false

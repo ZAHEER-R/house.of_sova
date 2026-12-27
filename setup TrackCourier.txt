@@ -1,0 +1,31 @@
+TRACKCOURIER SETUP
+
+The storefront uses the `trackcourier-tracking` Supabase Edge Function to call TrackCourier. The API key stays server-side; it is never added to Vercel variables or browser code. AWB lookups need a courier name (for example, Blue Dart). Order lookups use the courier and AWB already saved for that shipment and require the customer to be signed in.
+
+## 1. Create an API key
+
+In the TrackCourier dashboard, open **API Keys** and create/copy a key. New accounts include 25 free shipments. A shipment is counted once; later lookups for the same shipment do not use another shipment.
+
+## 2. Add the key to Supabase
+
+In Supabase Dashboard → **Project Settings → Edge Functions → Secrets**, add:
+
+- `TRACKCOURIER_API_KEY` — the key from the TrackCourier dashboard.
+
+Never put this key in `app.js`, `supabase-config.js`, Vercel environment variables, or a committed `.env` file. Do not send it in chat.
+
+## 3. Deploy the function
+
+From the project directory, link the Supabase CLI to the correct project if needed, then run:
+
+```powershell
+supabase login
+supabase link --project-ref YOUR_PROJECT_REF
+supabase functions deploy trackcourier-tracking
+```
+
+## 4. Test tracking
+
+Open the storefront's **Track** page. For an AWB, enter the tracking number and courier name/slug (for example, `Blue Dart` or `bluedart`). For a Sova order ID, sign in first; the function uses the shipment's saved courier and AWB.
+
+The API uses `GET https://api.trackcourier.io/v1/track` with `courier` and `tracking_number` query parameters and the `X-API-Key` header. Check Supabase Edge Function logs for API errors. See https://api.trackcourier.io/docs for supported courier names and account usage.

@@ -268,7 +268,7 @@ function renderProductDetail() {
   return `<div class="product-detail-page"><button class="back-link" data-page="Home"><i class="fa-solid fa-arrow-left"></i> Go back to home</button><div class="detail-grid"><div class="detail-gallery"><div class="detail-main-image">${activeMedia.type === "video" ? `<video src="${esc(activeMedia.src)}" controls playsinline preload="metadata" aria-label="${esc(product.title)} product video"></video>` : `<img src="${esc(activeMedia.src)}" alt="${esc(product.title)}">`}${galleryMedia.length > 1 ? `<button class="gallery-arrow previous" data-action="gallery-prev" data-id="${esc(product.id)}" aria-label="Previous product media"><i class="fa-solid fa-chevron-left"></i></button><button class="gallery-arrow next" data-action="gallery-next" data-id="${esc(product.id)}" aria-label="Next product media"><i class="fa-solid fa-chevron-right"></i></button>` : ""}</div>${galleryMedia.length > 1 ? `<div class="detail-thumbnails">${galleryMedia.map((item, i) => `<button class="${i === activeMediaIndex ? "selected" : ""}" data-action="photo" data-id="${esc(product.id)}" data-index="${i}" aria-label="Show product ${item.type === "video" ? "video" : "photo"} ${i + 1}">${item.type === "video" ? `<span class="video-thumbnail"><i class="fa-solid fa-play"></i><small>VIDEO</small></span>` : `<img src="${esc(item.src)}" alt="${esc(product.title)} photo ${i + 1}">`}</button>`).join("")}</div>` : ""}</div><section class="detail-summary"><span class="eyebrow">${esc(product.brand || product.category)} · ${esc(product.category)}</span><h1>${esc(product.title)}</h1>${adminRating ? `<div class="detail-rating-link"><span>★</span> ${esc(Number(product.admin_rating).toFixed(1))} · Sova rating</div>` : ""}${detailReviews.length ? `<button class="detail-rating-link" data-action="reviews-scroll">${detailReviews.length} customer ${detailReviews.length === 1 ? "review" : "reviews"}</button>` : ""}<div class="detail-price"><strong>${cash(product.price)}</strong><del>${cash(product.original)}</del><span class="discount-label">${discount(product)}% off</span></div><p class="tax-note">Inclusive of all taxes · Free shipping over ₹1,999</p><p class="detail-description">${esc(description)}</p><div class="coupon-card"><i class="fa-solid fa-tag"></i><div><b>A little welcome treat</b><small>Use <strong>FIRSTSOVA</strong> for 10% off your order</small></div><button data-action="copy-coupon">Copy</button></div><button class="button button-dark detail-add" data-action="add-cart" data-id="${esc(product.id)}"><i class="fa-solid fa-bag-shopping"></i> Add to bag</button><button class="detail-wishlist" data-action="like" data-id="${esc(product.id)}"><i class="fa-${likes.includes(product.id) ? "solid" : "regular"} fa-heart"></i> ${likes.includes(product.id) ? "Saved to wishlist" : "Add to wishlist"}</button><div class="delivery-check"><label for="pin-check">Check delivery availability</label><div><input id="pin-check" inputmode="numeric" maxlength="6" placeholder="Enter PIN code"><button data-action="check-pin">Check</button></div><small>Delivery estimate requires a connected shipping provider.</small></div><div class="payment-note"><i class="fa-solid fa-shield-halved"></i> Payment options <span>UPI · Cards · Netbanking · COD</span></div></section></div><section class="detail-lower"><div class="detail-info"><h2>Made for your everyday</h2><p>${esc(description)}</p><h3>Why you’ll love it</h3><ul>${features.map((feature) => `<li>${esc(feature)}</li>`).join("")}</ul><details><summary>Product details & specifications</summary><dl>${Object.entries(specs).map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl></details><details><summary>Shipping, returns & care</summary><p>Shipping estimates and returns are shown as store policy preview. Connect your fulfilment and support services to publish final terms.</p></details></div><section class="detail-reviews" id="product-reviews"><div class="reviews-heading"><div><span class="eyebrow">YOUR SOVA STORIES</span><h2>Customer reviews</h2>${adminRating ? `<p>★ ${Number(product.admin_rating).toFixed(1)} · Sova rating</p>` : ""}${detailReviews.length ? `<p>${detailReviews.length} approved customer ${detailReviews.length === 1 ? "review" : "reviews"}</p>` : ""}</div><button class="button button-outline" data-action="write-review" data-id="${esc(product.id)}">Write a review</button></div><form class="review-form" id="review-form" data-product="${esc(product.id)}"><label>Your rating <select name="rating" required><option value="5">★★★★★ — Loved it</option><option value="4">★★★★☆ — Really lovely</option><option value="3">★★★☆☆ — It's nice</option><option value="2">★★☆☆☆ — Could be better</option><option value="1">★☆☆☆☆ — Not for me</option></select></label><label>Your review<textarea name="review" placeholder="What did you think of your Sova find?" required></textarea></label><label>Add a photo (image URL)<input name="photo" type="url" placeholder="https://…"></label><button class="button button-dark">Share your review</button><small>${supabaseClient ? "Reviews require a delivered order and admin approval." : "Connect Supabase to enforce verified-purchase reviews."}</small></form><div class="review-list">${detailReviews.map((review) => `<article class="review-entry"><div class="stars">${"★".repeat(Number(review.rating || 1))}${"☆".repeat(5 - Number(review.rating || 1))}</div><b>${esc(review.name)}</b><p>${esc(review.text)}</p>${review.photo ? `<img class="review-photo" src="${esc(review.photo)}" alt="Photo shared with this review" loading="lazy">` : ""}</article>`).join("") || `<p class="empty-note">No customer reviews yet.</p>`}</div></section></section></div>`;
 }
 function renderTrack() {
-  return `<section class="simple-hero"><span class="eyebrow">A LITTLE UPDATE</span><h1>Where is your <em>Sova?</em></h1><p>Enter your order ID or AWB / consignment number to see the latest available update.</p></section><section class="track-card"><div class="tracking-provider"><i class="fa-solid fa-truck-fast"></i><span>Shiprocket live tracking<br><small>Latest carrier scans, fetched directly from Shiprocket</small></span></div><form id="track-form"><input name="tracking" placeholder="Order ID or AWB / consignment number" aria-label="Order ID or AWB / consignment number" required><button class="button button-dark">Find tracking ↗</button></form><div id="tracking-result" class="tracking-result" aria-live="polite">Use the order ID or AWB number from your confirmation.</div><p class="tracking-disclaimer">Tracking details come from Shiprocket only. An AWB can be tracked without signing in; Sova order ID lookups require sign-in.</p></section>`;
+  return `<section class="simple-hero"><span class="eyebrow">A LITTLE UPDATE</span><h1>Where is your <em>Sova?</em></h1><p>Enter your order ID or AWB / consignment number to see the latest available update.</p></section><section class="track-card"><div class="tracking-provider"><i class="fa-solid fa-truck-fast"></i><span>Live courier tracking<br><small>Latest carrier scans, fetched securely through TrackCourier</small></span></div><form id="track-form"><input name="tracking" placeholder="Order ID or AWB / consignment number" aria-label="Order ID or AWB / consignment number" required><input name="courier" list="tracking-couriers" placeholder="Courier (for example, Blue Dart)" aria-label="Courier name, required for an AWB lookup"><datalist id="tracking-couriers"><option value="Blue Dart"><option value="Delhivery"><option value="DTDC"><option value="India Post"><option value="Professional Courier"><option value="Shiprocket"><option value="XpressBees"></datalist><button class="button button-dark">Find tracking ↗</button></form><div id="tracking-result" class="tracking-result" aria-live="polite">Use your order ID, or enter the AWB and courier name.</div><p class="tracking-disclaimer">AWB lookups need the courier name and do not require sign-in. Order ID lookups require sign-in.</p></section>`;
 }
 function profileAddressText(address) {
   return [address.house_street, address.landmark, address.city, address.district, address.state, address.pin_code].filter(Boolean).join(", ");
@@ -528,10 +528,10 @@ async function orderDetailsModal(order) {
   }
   const itemRows = lineItems.map((item) => `<div class="admin-detail-row"><span>${esc(item.title || item.product_title || item.product_id || "Item")} × ${Number(item.quantity || item.qty || 1)}</span><strong>${cash(Number(item.selling_unit_price || item.unit_price || item.price || 0) * Number(item.quantity || item.qty || 1))}</strong></div>`).join("");
   const historyRows = statusHistory.map((item) => `<div class="admin-detail-row"><span>${esc(item.from_status || "Created")} → ${esc(item.to_status)}${item.note ? ` · ${esc(item.note)}` : ""}</span><small>${esc(new Date(item.changed_at).toLocaleString("en-IN"))}</small></div>`).join("");
-  const eventSourceLabel = (source) => source === "carrier_webhook" ? "Carrier webhook" : source === "carrier_api" ? "Shiprocket API" : "Manually recorded";
+  const eventSourceLabel = (source) => source === "carrier_webhook" ? "Carrier webhook" : source === "carrier_api" ? "Carrier API" : "Manually recorded";
   const eventRows = shipmentEvents.map((item) => `<div class="admin-detail-row"><span>${esc(item.description)}${item.location ? ` · ${esc(item.location)}` : ""}<small>${eventSourceLabel(item.source)}</small></span><small>${esc(new Date(item.occurred_at).toLocaleString("en-IN"))}</small></div>`).join("");
   const refreshTrackingButton = supabaseClient && hasAdminAccess(user) && order.tracking_number
-    ? `<button type="button" class="button button-outline full-button" data-action="refresh-shipment" data-id="${esc(order.id)}">Refresh tracking from Shiprocket</button>`
+    ? `<button type="button" class="button button-outline full-button" data-action="refresh-shipment" data-id="${esc(order.id)}">Refresh tracking from TrackCourier</button>`
     : "";
   openModal(`<div class="modal-top"><span class="eyebrow">ORDER DETAILS · ${esc(order.id)}</span><button class="modal-x" data-action="close">×</button></div><h2>${esc(order.status)}</h2><div class="admin-detail-grid"><div><small>Placed</small><b>${esc(order.date)}</b></div><div><small>Payment</small><b>${esc(order.payment_method || "Not recorded")} · ${esc(order.payment_status || "Pending")}</b></div><div><small>Customer</small><b>${esc(order.name)}${profile?.email ? ` · ${esc(profile.email)}` : ""}${profile?.phone ? ` · ${esc(profile.phone)}` : ""}</b></div><div><small>Dispatched</small><b>${esc(order.dispatched_at ? new Date(order.dispatched_at).toLocaleString("en-IN") : "Not dispatched")}</b></div><div><small>Estimated delivery</small><b>${esc(order.estimated_delivery || "Not available")}</b></div><div><small>Delivered</small><b>${esc(order.delivered_at ? new Date(order.delivered_at).toLocaleString("en-IN") : "Not delivered")}</b></div></div><h3>Delivery address</h3><p>${esc(address.receiver_name || order.name)} · ${esc(address.phone || "")}${address.alternate_phone ? ` / ${esc(address.alternate_phone)}` : ""}<br>${esc(address.house_street || "")}${address.landmark ? `, ${esc(address.landmark)}` : ""}<br>${esc([address.city, address.district, address.state, address.pin_code].filter(Boolean).join(", "))}</p><h3>Items</h3>${itemRows || `<p>${esc(order.item || "Item details unavailable")}</p>`}<div class="cart-total"><span>Order total</span><strong>${cash(order.amount)}</strong></div><h3>Status history</h3>${historyRows || `<p>No status changes recorded yet.</p>`}<h3>Shipment timeline</h3>${refreshTrackingButton}${eventRows || `<p>No carrier events recorded. Do not enter estimated events as scans.</p>`}<h3>Shipment details</h3><form id="shipment-form" data-id="${esc(order.id)}" class="shipment-form"><label>Courier<input name="carrier" value="${esc(order.carrier || "")}"></label><label>Tracking / AWB number<input name="tracking" value="${esc(order.tracking_number || "")}"></label><label>Tracking page URL<input name="trackingUrl" type="url" value="${esc(order.tracking_url || "")}"></label><label>Dispatch date<input name="dispatchedAt" type="datetime-local" value="${dateTimeValue(order.dispatched_at)}"></label><label>Estimated delivery<input name="estimatedDelivery" type="date" value="${esc(order.estimated_delivery || "")}"></label><label>Delivery date<input name="deliveredAt" type="datetime-local" value="${dateTimeValue(order.delivered_at)}"></label><button class="button button-dark full-button">Save shipment details</button></form>`);
   const shipmentForm = document.getElementById("shipment-form");
@@ -1473,12 +1473,12 @@ function trackResult(query) {
   const trackingLink = /^https?:\/\//i.test(found.tracking_url || "") ? `<a class="button button-outline" href="${esc(found.tracking_url)}" target="_blank" rel="noopener noreferrer">Open ${esc(found.carrier || "carrier")} tracking ↗</a>` : "";
   return `<div class="tracking-card"><div><span class="eyebrow">${esc(found.id)}</span><h3>${esc(found.item)}</h3><p>For ${esc(found.name)} · ${esc(found.city)}</p></div><span class="status-pill">${esc(found.status)}</span></div><div class="tracking-facts"><p><b>Carrier</b><span>${esc(found.carrier || "Not assigned")}</span></p><p><b>Tracking number</b><span>${esc(found.tracking_number || "Not assigned")}</span></p><p><b>Dispatched</b><span>${esc(found.dispatched_at ? new Date(found.dispatched_at).toLocaleString("en-IN") : "Not dispatched")}</span></p><p><b>Estimated delivery</b><span>${esc(found.estimated_delivery || "Not available")}</span></p></div>${trackingLink}<small class="fine-print">Carrier status and delivery dates appear when updated by Sova or the carrier connection.</small>`;
 }
-async function requestShiprocketTracking(reference) {
-  const { data, error } = await supabaseClient.functions.invoke("shiprocket-tracking", {
-    body: { tracking: reference }
+async function requestTrackCourierTracking(reference, courier = "") {
+  const { data, error } = await supabaseClient.functions.invoke("trackcourier-tracking", {
+    body: { tracking: reference, courier }
   });
   if (error) {
-    let message = error.message || "Shiprocket tracking failed.";
+    let message = error.message || "TrackCourier tracking failed.";
     if (error.context instanceof Response) {
       try {
         const responseBody = await error.context.clone().json();
@@ -1489,10 +1489,10 @@ async function requestShiprocketTracking(reference) {
     }
     throw new Error(message);
   }
-  if (!data || typeof data !== "object") throw new Error("Shiprocket returned an invalid tracking response.");
+  if (!data || typeof data !== "object") throw new Error("TrackCourier returned an invalid tracking response.");
   return data;
 }
-function shiprocketTrackingResult(result) {
+function trackCourierTrackingResult(result) {
   const events = Array.isArray(result.events) ? result.events : [];
   const status = result.status ? esc(result.status) : result.hasScans ? "Status not provided" : "No scans yet";
   const eventRows = events.map((event) => {
@@ -1501,7 +1501,7 @@ function shiprocketTrackingResult(result) {
     return `<li class="tracking-event"><span><b>${esc(event.description)}</b>${event.location ? `<small>${esc(event.location)}</small>` : ""}</span><time>${esc(dateText)}</time></li>`;
   }).join("");
   const trackingLink = /^https:\/\//i.test(result.trackingUrl || "")
-    ? `<a class="button button-outline" href="${esc(result.trackingUrl)}" target="_blank" rel="noopener noreferrer">Open Shiprocket tracking ↗</a>`
+    ? `<a class="button button-outline" href="${esc(result.trackingUrl)}" target="_blank" rel="noopener noreferrer">Open carrier tracking ↗</a>`
     : "";
   return `<div class="tracking-card"><div><span class="eyebrow">AWB ${esc(result.trackingNumber || "not assigned")}</span><h3>${status}</h3><p>${esc(result.carrier || "Carrier information unavailable")}</p></div><span class="status-pill">${status}</span></div><div class="tracking-facts"><p><b>Tracking number</b><span>${esc(result.trackingNumber || "Not assigned")}</span></p><p><b>Estimated delivery</b><span>${esc(result.estimatedDelivery || "Not available")}</span></p></div>${result.message ? `<p class="notice">${esc(result.message)}</p>` : ""}${eventRows ? `<h4>Carrier scans</h4><ol class="tracking-event-list">${eventRows}</ol>` : `<p class="fine-print">No carrier scan events have been reported yet.</p>`}${trackingLink}`;
 }
@@ -1708,18 +1708,18 @@ document.addEventListener("click", async (event) => {
     const order = orders.find((row) => row.id === button.dataset.id);
     if (!order) { toast("That order is no longer available."); return; }
     button.disabled = true;
-    button.textContent = "Checking Shiprocket…";
+    button.textContent = "Checking TrackCourier…";
     try {
-      const result = await requestShiprocketTracking(order.id);
+      const result = await requestTrackCourierTracking(order.id);
       await refreshCloudCatalog();
       const refreshedOrder = orders.find((row) => row.id === order.id) || order;
       await orderDetailsModal(refreshedOrder);
-      toast(result.hasScans ? "Shiprocket tracking refreshed." : result.message || "Shiprocket has no scans yet.");
+      toast(result.hasScans ? "TrackCourier tracking refreshed." : result.message || "TrackCourier has no scans yet.");
     } catch (error) {
-      console.error("Could not refresh Shiprocket tracking.", error);
-      toast(error.message || "Could not refresh Shiprocket tracking.");
+      console.error("Could not refresh TrackCourier tracking.", error);
+      toast(error.message || "Could not refresh TrackCourier tracking.");
       button.disabled = false;
-      button.textContent = "Refresh tracking from Shiprocket";
+      button.textContent = "Refresh tracking from TrackCourier";
     }
     return;
   }
@@ -1991,7 +1991,9 @@ document.addEventListener("submit", async (event) => {
     return;
   }
   if (form.id === "track-form") {
-    const reference = String(new FormData(form).get("tracking") || "").trim();
+    const formData = new FormData(form);
+    const reference = String(formData.get("tracking") || "").trim();
+    const courier = String(formData.get("courier") || "").trim();
     const resultElement = document.getElementById("tracking-result");
     const button = form.querySelector("button[type='submit'], button");
     if (!reference || !resultElement) return;
@@ -2000,14 +2002,14 @@ document.addEventListener("submit", async (event) => {
       return;
     }
     const originalText = button?.textContent || "Find my order";
-    if (button) { button.disabled = true; button.textContent = "Checking Shiprocket…"; }
-    resultElement.textContent = "Checking the latest Shiprocket tracking…";
+    if (button) { button.disabled = true; button.textContent = "Checking TrackCourier…"; }
+    resultElement.textContent = "Checking the latest courier tracking…";
     try {
-      const tracking = await requestShiprocketTracking(reference);
-      resultElement.innerHTML = shiprocketTrackingResult(tracking);
+      const tracking = await requestTrackCourierTracking(reference, courier);
+      resultElement.innerHTML = trackCourierTrackingResult(tracking);
     } catch (error) {
-      console.error("Could not retrieve Shiprocket tracking.", error);
-      resultElement.innerHTML = `<div class="notice" role="alert">${esc(error.message || "Could not retrieve Shiprocket tracking.")}</div>`;
+      console.error("Could not retrieve TrackCourier tracking.", error);
+      resultElement.innerHTML = `<div class="notice" role="alert">${esc(error.message || "Could not retrieve TrackCourier tracking.")}</div>`;
     } finally {
       if (button) { button.disabled = false; button.textContent = originalText; }
     }
