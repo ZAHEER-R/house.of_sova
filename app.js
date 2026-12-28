@@ -1463,6 +1463,19 @@ function productModal(product) {
   const editing = Boolean(product);
   openWideModal(`<div class="modal-top"><span class="eyebrow">${editing ? "EDIT YOUR FIND" : "ADD A NEW FIND"}</span><button class="modal-x" data-action="close">×</button></div><h2>${editing ? "A little refresh." : "Something lovely."}</h2><form id="product-form" data-id="${editing ? esc(product.id) : ""}"><label>Product name<input name="title" value="${editing ? esc(product.title) : ""}" required></label><div class="form-grid"><label>Brand / maker<input name="brand" value="${editing ? esc(product.brand || "") : ""}" placeholder="Use only labels you are authorized to sell"></label><label>Category<select name="category">${categories.map((c) => `<option${editing && product.category === c ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></label><label>SKU<input name="sku" value="${editing ? esc(product.sku || "") : ""}"></label><label>Sale price (₹)<input name="price" type="number" min="1" step="0.01" value="${editing ? product.price : ""}" required></label><label>Original price / MRP (₹)<input name="original" type="number" min="1" step="0.01" value="${editing ? product.original : ""}" required></label><label>Cost price (admin only, ₹)<input name="costPrice" type="number" min="0" step="0.01" value="${editing && product.cost_price !== null && product.cost_price !== undefined ? product.cost_price : ""}"></label><label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" value="${editing ? Number(product.tax_rate || 0) : 0}" required></label><label>Admin rating (optional, 4.5–5)<input name="adminRating" type="number" min="4.5" max="5" step="0.1" value="${editing && product.admin_rating !== null && product.admin_rating !== undefined ? product.admin_rating : ""}"></label><label>Stock quantity<input name="stock" type="number" min="0" step="1" value="${editing ? Number(product.stock_quantity || 0) : 0}" required></label><label>Product status<select name="status"><option value="draft"${editing && product.status === "draft" ? " selected" : ""}>Draft</option><option value="published"${!editing || product.status !== "draft" ? " selected" : ""}>Published</option></select></label><label>Label<input name="tag" value="${editing ? esc(product.tag) : ""}" placeholder="Just for you"></label></div><label>Short description<textarea name="description" rows="2">${editing ? esc(product.description || "") : ""}</textarea></label><label>Features (one per line)<textarea name="features" rows="3">${editing && product.features ? esc(product.features.join("\n")) : ""}</textarea></label><label>Specifications (one “name: value” per line)<textarea name="specs" rows="3">${editing && product.specs ? esc(Object.entries(product.specs).map(([key, value]) => `${key}: ${value}`).join("\n")) : ""}</textarea></label><label>Product image URL<input name="image" type="url" value="${editing ? esc(product.image) : ""}" placeholder="https://…"></label><label>Or upload product photos (Supabase connection required)<input name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label><div class="product-video-fields"><span class="eyebrow">ADD PRODUCT VIDEO (OPTIONAL)</span><label>Product video URL(s), one per line<textarea name="videoUrls" rows="2" placeholder="https://…">${editing && product.video_urls ? esc(product.video_urls.join("\n")) : ""}</textarea></label><label>Or upload videos (MP4, WebM or MOV; up to 50 MB each)<input name="videos" type="file" accept="video/mp4,video/webm,video/quicktime" multiple></label></div><label>Additional image URLs, comma-separated<textarea name="images" rows="2" placeholder="https://…">${editing && product.images ? esc(product.images.slice(1).join(", ")) : ""}</textarea></label><button class="button button-dark full-button">${editing ? "Save changes" : "Add to collection"} ↗</button></form>`);
 }
+function productImageStoragePath(imageUrl, productId) {
+  try {
+    const projectUrl = new URL(window.SOVA_SUPABASE_CONFIG.url);
+    const photoUrl = new URL(imageUrl);
+    const prefix = "/storage/v1/object/public/product-images/";
+    if (photoUrl.origin !== projectUrl.origin || !photoUrl.pathname.startsWith(prefix)) return null;
+    const pathParts = photoUrl.pathname.slice(prefix.length).split("/").map(decodeURIComponent);
+    if (pathParts.length !== 2 || pathParts[0] !== productId || !pathParts[1] || [".", ".."].includes(pathParts[1])) return null;
+    return pathParts.join("/");
+  } catch {
+    return null;
+  }
+}
 function promotionModal(promotion = null) {
   const editing = Boolean(promotion);
   const dateValue = (value) => value ? new Date(value).toISOString().slice(0, 16) : "";
@@ -2378,10 +2391,23 @@ document.addEventListener("submit", async (event) => {
     return;
   }
   if (form.id === "product-form") {
-    const data = Object.fromEntries(new FormData(form)); const id = form.dataset.id || `sv-${Date.now()}`;
+    const data = Object.fromEntries(new FormData(form));
+    const id = form.dataset.id || `sv-${Date.now()}`;
+    const existingProduct = products.find((product) => product.id === id);
+    const originalImages = existingProduct?.images?.length
+      ? existingProduct.images
+      : existingProduct?.image ? [existingProduct.image] : [];
+    const originalImage = existingProduct?.image || originalImages[0] || "";
     let image = String(data.image || "").trim();
-    const extraImages = data.images.split(",").map((url) => url.trim()).filter(Boolean);
+    let extraImages = String(data.images || "").split(",").map((url) => url.trim()).filter(Boolean);
     const uploads = [...form.querySelector('input[name="photos"]').files].filter((file) => file.size > 0);
+    const imageUrlChanged = Boolean(existingProduct) && image !== originalImage;
+    const extraImagesChanged = Boolean(existingProduct)
+      && JSON.stringify(extraImages) !== JSON.stringify(originalImages.slice(1));
+    if (existingProduct && (uploads.length || imageUrlChanged || extraImagesChanged)) {
+      if (uploads.length && !imageUrlChanged) image = "";
+      if (!extraImagesChanged) extraImages = [];
+    }
     const videoUrls = String(data.videoUrls || "").split(/[\n,]/).map((url) => url.trim()).filter(Boolean);
     const videoUploads = [...form.querySelector('input[name="videos"]').files].filter((file) => file.size > 0);
     if (uploads.length && !supabaseClient) { toast("Connect Supabase before uploading product photos; use image URLs in preview mode."); return; }
@@ -2394,14 +2420,16 @@ document.addEventListener("submit", async (event) => {
     });
     if (invalidVideoUrl) { toast("Enter valid HTTP or HTTPS video URLs."); return; }
     if (uploads.length) {
+      const uploadedImageUrls = [];
       for (const file of uploads) {
         const ext = file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1];
         const path = `${id}/${crypto.randomUUID()}.${ext}`;
         const { error } = await supabaseClient.storage.from("product-images").upload(path, file, { contentType: file.type, upsert: false });
         if (error) { toast(error.message); return; }
         const { data: publicFile } = supabaseClient.storage.from("product-images").getPublicUrl(path);
-        extraImages.push(publicFile.publicUrl);
+        uploadedImageUrls.push(publicFile.publicUrl);
       }
+      extraImages = [...uploadedImageUrls, ...extraImages];
       if (!image) image = extraImages.shift();
     }
     if (videoUploads.length) {
@@ -2416,7 +2444,7 @@ document.addEventListener("submit", async (event) => {
     }
     if (!image) { toast("Add a product image URL or upload at least one product photo."); return; }
     const specs = Object.fromEntries(data.specs.split("\n").map((line) => line.split(/:(.*)/s).map((part) => part.trim())).filter(([key, value]) => key && value));
-    const product = { id, title: data.title.trim(), brand: String(data.brand || "").trim(), category: data.category, price: Number(data.price), original: Number(data.original), cost_price: data.costPrice === "" ? null : Number(data.costPrice), tax_rate: Number(data.taxRate), admin_rating: data.adminRating === "" ? null : Number(data.adminRating), stock_quantity: Number(data.stock), sku: String(data.sku || "").trim(), status: String(data.status), tag: data.tag.trim() || "A Sova find", image, images: [image, ...extraImages.filter((url) => url !== image)], video_urls: [...new Set(videoUrls)], description: data.description.trim(), features: data.features.split("\n").map((item) => item.trim()).filter(Boolean), specs };
+    const product = { id, title: data.title.trim(), brand: String(data.brand || "").trim(), category: data.category, price: Number(data.price), original: Number(data.original), cost_price: data.costPrice === "" ? null : Number(data.costPrice), tax_rate: Number(data.taxRate), admin_rating: data.adminRating === "" ? null : Number(data.adminRating), stock_quantity: Number(data.stock), sku: String(data.sku || "").trim(), status: String(data.status), tag: data.tag.trim() || "A Sova find", image, images: [image, ...new Set(extraImages.filter((url) => url !== image))], video_urls: [...new Set(videoUrls)], description: data.description.trim(), features: data.features.split("\n").map((item) => item.trim()).filter(Boolean), specs };
     if (product.price >= product.original) { toast("Original price should be higher than the sale price."); return; }
     if (product.cost_price !== null && (!Number.isFinite(product.cost_price) || product.cost_price < 0)) { toast("Unit cost must be zero or a positive amount."); return; }
     if (product.admin_rating !== null && (!Number.isFinite(product.admin_rating) || product.admin_rating < 4.5 || product.admin_rating > 5 || Math.round(product.admin_rating * 10) !== product.admin_rating * 10)) { toast("Admin rating must be between 4.5 and 5, to one decimal place."); return; }
@@ -2437,8 +2465,29 @@ document.addEventListener("submit", async (event) => {
       const { error: inventoryError } = await supabaseClient.from("inventory").upsert({ product_id: id, quantity: product.stock_quantity, updated_at: new Date().toISOString() }, { onConflict: "product_id" });
       if (inventoryError) { toast(`Product saved, but stock was not saved: ${inventoryError.message}`); return; }
     }
+    let imageCleanupWarning = "";
+    if (supabaseClient && existingProduct) {
+      const oldImageUrls = originalImages.filter((url) => !product.images.includes(url));
+      const storagePaths = [...new Set(oldImageUrls.map((url) => productImageStoragePath(url, id)).filter(Boolean))];
+      if (storagePaths.length) {
+        try {
+          const { error } = await supabaseClient.storage.from("product-images").remove(storagePaths);
+          if (error) {
+            console.error("Product was updated, but old image files could not be removed.", error);
+            imageCleanupWarning = error.message;
+          }
+        } catch (error) {
+          console.error("Product was updated, but old image files could not be removed.", error);
+          imageCleanupWarning = error instanceof Error ? error.message : "Storage cleanup failed.";
+        }
+      }
+    }
     products = form.dataset.id ? products.map((p) => p.id === id ? product : p) : [product, ...products];
-    persist(keys.products, products); closeModal(); render(); toast(form.dataset.id ? "Your item has been updated." : "Your new find is in the collection."); return;
+    persist(keys.products, products); closeModal(); render();
+    toast(imageCleanupWarning
+      ? `Product updated, but old uploaded files could not be deleted from storage: ${imageCleanupWarning}`
+      : form.dataset.id ? "Your item has been updated." : "Your new find is in the collection.");
+    return;
   }
   if (form.id === "category-form") {
     const data = new FormData(form);
