@@ -72,7 +72,8 @@ let authProviderStatus = { google: null };
 let managedCarouselSlides = [];
 let carouselError = "";
 let isAdminRoute = document.body.dataset.admin === "true";
-let currentPage = "Home";
+const sharedProductId = new URLSearchParams(window.location.search).get("product") || "";
+let currentPage = sharedProductId ? "Product" : "Home";
 let adminMode = false;
 let adminItemTab = "Products";
 let adminCustomerTab = "Customers";
@@ -93,7 +94,7 @@ let shopBrand = "All";
 let shopSort = "featured";
 let shopFiltersOpen = false;
 let photoIndexes = {};
-let selectedProductId = "";
+let selectedProductId = sharedProductId;
 let homeSlide = 0;
 let homeCarouselSlides = heroSlides.map((slide, index) => ({ ...slide, sort_order: index, active: true }));
 let heroSwipeStart = null;
@@ -266,6 +267,33 @@ function renderProductDetail() {
   const features = product.features || ["Considered design for everyday wear", "Carefully selected materials", "Packed with care in our Sova box", "Easy 7-day returns"];
   const specs = product.specs || { Category: product.category, Collection: "Sova everyday edit", Price: `${cash(product.price)} · inclusive of taxes`, Care: "Store with care; follow the included product-care card." };
   return `<div class="product-detail-page"><button class="back-link" data-page="Home"><i class="fa-solid fa-arrow-left"></i> Go back to home</button><div class="detail-grid"><div class="detail-gallery"><div class="detail-main-image">${activeMedia.type === "video" ? `<video src="${esc(activeMedia.src)}" controls playsinline preload="metadata" aria-label="${esc(product.title)} product video"></video>` : `<img src="${esc(activeMedia.src)}" alt="${esc(product.title)}">`}${galleryMedia.length > 1 ? `<button class="gallery-arrow previous" data-action="gallery-prev" data-id="${esc(product.id)}" aria-label="Previous product media"><i class="fa-solid fa-chevron-left"></i></button><button class="gallery-arrow next" data-action="gallery-next" data-id="${esc(product.id)}" aria-label="Next product media"><i class="fa-solid fa-chevron-right"></i></button>` : ""}</div>${galleryMedia.length > 1 ? `<div class="detail-thumbnails">${galleryMedia.map((item, i) => `<button class="${i === activeMediaIndex ? "selected" : ""}" data-action="photo" data-id="${esc(product.id)}" data-index="${i}" aria-label="Show product ${item.type === "video" ? "video" : "photo"} ${i + 1}">${item.type === "video" ? `<span class="video-thumbnail"><i class="fa-solid fa-play"></i><small>VIDEO</small></span>` : `<img src="${esc(item.src)}" alt="${esc(product.title)} photo ${i + 1}">`}</button>`).join("")}</div>` : ""}</div><section class="detail-summary"><span class="eyebrow">${esc(product.brand || product.category)} · ${esc(product.category)}</span><h1>${esc(product.title)}</h1>${adminRating ? `<div class="detail-rating-link"><span>★</span> ${esc(Number(product.admin_rating).toFixed(1))} · Sova rating</div>` : ""}${detailReviews.length ? `<button class="detail-rating-link" data-action="reviews-scroll">${detailReviews.length} customer ${detailReviews.length === 1 ? "review" : "reviews"}</button>` : ""}<div class="detail-price"><strong>${cash(product.price)}</strong><del>${cash(product.original)}</del><span class="discount-label">${discount(product)}% off</span></div><p class="tax-note">Inclusive of all taxes · Free shipping over ₹1,999</p><p class="detail-description">${esc(description)}</p><div class="coupon-card"><i class="fa-solid fa-tag"></i><div><b>A little welcome treat</b><small>Use <strong>FIRSTSOVA</strong> for 10% off your order</small></div><button data-action="copy-coupon">Copy</button></div><button class="button button-dark detail-add" data-action="add-cart" data-id="${esc(product.id)}"><i class="fa-solid fa-bag-shopping"></i> Add to bag</button><button class="detail-wishlist" data-action="like" data-id="${esc(product.id)}"><i class="fa-${likes.includes(product.id) ? "solid" : "regular"} fa-heart"></i> ${likes.includes(product.id) ? "Saved to wishlist" : "Add to wishlist"}</button><div class="delivery-check"><label for="pin-check">Check delivery availability</label><div><input id="pin-check" inputmode="numeric" maxlength="6" placeholder="Enter PIN code"><button data-action="check-pin">Check</button></div><small>Delivery estimate requires a connected shipping provider.</small></div><div class="payment-note"><i class="fa-solid fa-shield-halved"></i> Payment options <span>UPI · Cards · Netbanking · COD</span></div></section></div><section class="detail-lower"><div class="detail-info"><h2>Made for your everyday</h2><p>${esc(description)}</p><h3>Why you’ll love it</h3><ul>${features.map((feature) => `<li>${esc(feature)}</li>`).join("")}</ul><details><summary>Product details & specifications</summary><dl>${Object.entries(specs).map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl></details><details><summary>Shipping, returns & care</summary><p>Shipping estimates and returns are shown as store policy preview. Connect your fulfilment and support services to publish final terms.</p></details></div><section class="detail-reviews" id="product-reviews"><div class="reviews-heading"><div><span class="eyebrow">YOUR SOVA STORIES</span><h2>Customer reviews</h2>${adminRating ? `<p>★ ${Number(product.admin_rating).toFixed(1)} · Sova rating</p>` : ""}${detailReviews.length ? `<p>${detailReviews.length} approved customer ${detailReviews.length === 1 ? "review" : "reviews"}</p>` : ""}</div><button class="button button-outline" data-action="write-review" data-id="${esc(product.id)}">Write a review</button></div><form class="review-form" id="review-form" data-product="${esc(product.id)}"><label>Your rating <select name="rating" required><option value="5">★★★★★ — Loved it</option><option value="4">★★★★☆ — Really lovely</option><option value="3">★★★☆☆ — It's nice</option><option value="2">★★☆☆☆ — Could be better</option><option value="1">★☆☆☆☆ — Not for me</option></select></label><label>Your review<textarea name="review" placeholder="What did you think of your Sova find?" required></textarea></label><label>Add a photo (image URL)<input name="photo" type="url" placeholder="https://…"></label><button class="button button-dark">Share your review</button><small>${supabaseClient ? "Reviews require a delivered order and admin approval." : "Connect Supabase to enforce verified-purchase reviews."}</small></form><div class="review-list">${detailReviews.map((review) => `<article class="review-entry"><div class="stars">${"★".repeat(Number(review.rating || 1))}${"☆".repeat(5 - Number(review.rating || 1))}</div><b>${esc(review.name)}</b><p>${esc(review.text)}</p>${review.photo ? `<img class="review-photo" src="${esc(review.photo)}" alt="Photo shared with this review" loading="lazy">` : ""}</article>`).join("") || `<p class="empty-note">No customer reviews yet.</p>`}</div></section></section></div>`;
+}
+async function shareProduct(productId) {
+  const product = products.find((item) => item.id === productId);
+  if (!product) { toast("Could not find this product to share."); return; }
+  const url = new URL(window.location.pathname, window.location.origin);
+  url.searchParams.set("product", product.id);
+  const link = url.toString();
+  const shareData = { title: product.title, text: `Take a look at ${product.title} at House of Sova.`, url: link };
+  if (navigator.share) {
+    try {
+      await navigator.share(shareData);
+      return;
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      console.error("Could not open the product share sheet.", error);
+    }
+  }
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(link);
+      toast("Product link copied. Share it anywhere.");
+      return;
+    } catch (error) {
+      console.error("Could not copy the product share link.", error);
+    }
+  }
+  window.prompt("Copy this product link to share:", link);
 }
 function renderTrack() {
   return `<section class="simple-hero"><span class="eyebrow">A LITTLE UPDATE</span><h1>Where is your <em>Sova?</em></h1><p>Enter your order ID or AWB / consignment number to see the latest available update.</p></section><section class="track-card"><div class="tracking-provider"><i class="fa-solid fa-truck-fast"></i><span>Live courier tracking<br><small>Latest carrier scans, fetched securely through TrackCourier</small></span></div><form id="track-form"><input name="tracking" placeholder="Order ID or AWB / consignment number" aria-label="Order ID or AWB / consignment number" required><input name="courier" list="tracking-couriers" placeholder="Courier (for example, Blue Dart)" aria-label="Courier name, required for an AWB lookup"><datalist id="tracking-couriers"><option value="Blue Dart"><option value="Delhivery"><option value="DTDC"><option value="India Post"><option value="Professional Courier"><option value="Shiprocket"><option value="XpressBees"></datalist><button class="button button-dark">Find tracking ↗</button></form><div id="tracking-result" class="tracking-result" aria-live="polite">Use your order ID, or enter the AWB and courier name.</div><p class="tracking-disclaimer">AWB lookups need the courier name and do not require sign-in. Order ID lookups require sign-in.</p></section>`;
@@ -622,6 +650,21 @@ function render() {
     else app.innerHTML = renderAdmin();
   } else {
     app.innerHTML = renderContent();
+  }
+  const productMainMedia = app.querySelector(".detail-main-image");
+  if (productMainMedia) {
+    const productVideo = productMainMedia.querySelector("video");
+    if (productVideo) productVideo.setAttribute("controlsList", "nodownload");
+    else if (productMainMedia.querySelector("img")) {
+      const shareButton = document.createElement("button");
+      shareButton.type = "button";
+      shareButton.className = "product-share";
+      shareButton.dataset.action = "share-product";
+      shareButton.dataset.id = selectedProductId;
+      shareButton.setAttribute("aria-label", "Share this product");
+      shareButton.innerHTML = '<i class="fa-solid fa-paper-plane" aria-hidden="true"></i>';
+      productMainMedia.append(shareButton);
+    }
   }
   const profileAction = document.querySelector(".site-header .header-actions .icon-action");
   if (profileAction) {
@@ -1632,6 +1675,7 @@ document.addEventListener("click", async (event) => {
     likes = shouldSave ? [...likes, productId] : likes.filter((id) => id !== productId);
     persist(keys.likes, likes); render(); toast(likes.includes(button.dataset.id) ? "Saved to your wishlist ♡" : "Removed from your wishlist."); return;
   }
+  if (action === "share-product") { await shareProduct(button.dataset.id); return; }
   if (action === "photo") { photoIndexes[button.dataset.id] = Number(button.dataset.index); render(); return; }
   if (action === "add-cart") {
     const line = cart.find((item) => item.id === button.dataset.id);
