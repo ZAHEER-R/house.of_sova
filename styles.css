@@ -393,10 +393,18 @@ td b { color: #596548; }
 .profile-default-address { display: flex !important; grid-template-columns: auto 1fr; align-items: center; gap: 8px !important; }
 .profile-default-address input, .carousel-active input { width: auto; }
 .profile-address-actions { display: flex; gap: 9px; }
-.profile-address-card { padding: 12px 0; border-bottom: 1px solid var(--line); color: #77776d; font-size: 10px; }
+.profile-address-card { display: grid; gap: 4px; margin-top: 10px; padding: 14px; border: 1px solid var(--line); background: #fcfbf8; color: #77776d; font-size: 10px; }
 .profile-address-card > div { display: flex; align-items: center; gap: 8px; }
 .profile-address-card b { color: var(--ink); font-size: 11px; font-weight: 500; }
 .profile-address-card p { margin: 6px 0; line-height: 1.6; }
+.profile-address-card-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 4px; }
+.profile-address-card-actions .underlink { margin: 0; }
+.profile-home-address-details { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); background: #fcfbf8; color: #77776d; font-size: 10px; }
+.profile-home-address-details > div { display: flex; align-items: center; gap: 8px; }
+.profile-home-address-details strong { color: var(--ink); font-size: 11px; font-weight: 500; }
+.profile-home-address-details p { margin: 0; line-height: 1.6; }
+.profile-home-address-details small { font-size: 9px; }
+.profile-home-address-details > .underlink { justify-self: start; }
 .profile-default-pill { padding: 4px 7px; border-radius: 10px; background: #eff1e9; color: #596548; font-size: 8px; }
 .profile-order-list { display: grid; gap: 10px; }
 .profile-order-card { padding: 14px; border: 1px solid #efeee8; background: #fff; color: #77776d; font-size: 10px; }
@@ -886,6 +894,7 @@ td b { color: #596548; }
   .modal-card-wide #product-form .form-grid, .modal-card-wide #promotion-form .form-grid { grid-template-columns: minmax(0,1fr); }
   .profile-address-form { grid-template-columns: minmax(0,1fr); }
   .profile-address-actions { flex-wrap: wrap; }
+  .profile-address-card-actions { justify-content: flex-start; gap: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
