@@ -271,8 +271,16 @@ function renderProductDetail() {
 async function shareProduct(productId) {
   const product = products.find((item) => item.id === productId);
   if (!product) { toast("Could not find this product to share."); return; }
-  const url = new URL(window.location.pathname, window.location.origin);
+  const image = product.images?.[0] || product.image;
+  if (!image) { toast("Add a primary product image before sharing this item."); return; }
+  const shareOrigin = window.location.hostname.endsWith(".vercel.app")
+    ? window.location.origin
+    : "https://houseofsova.vercel.app";
+  const url = new URL("/api/share", shareOrigin);
   url.searchParams.set("product", product.id);
+  url.searchParams.set("image", image);
+  url.searchParams.set("title", product.title);
+  url.searchParams.set("description", product.description || "");
   const link = url.toString();
   const shareData = { title: product.title, text: `Take a look at ${product.title} at House of Sova.`, url: link };
   if (navigator.share) {
