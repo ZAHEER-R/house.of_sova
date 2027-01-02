@@ -20,14 +20,18 @@ const productsSeed = [
   { id: "sv-117", title: "Terra Minimal Watch", category: "Watches", price: 4790, original: 6490, image: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=900&q=85", images: ["https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=900&q=85", "https://images.unsplash.com/photo-1524592094714-0f0654e20314?auto=format&fit=crop&w=900&q=85"], tag: "Just arrived" },
   { id: "sv-118", title: "The Easy Layer Overshirt", category: "Clothing", price: 3490, original: 4790, image: "https://images.unsplash.com/photo-1529139574466-a303027c1d8b?auto=format&fit=crop&w=900&q=85", images: ["https://images.unsplash.com/photo-1529139574466-a303027c1d8b?auto=format&fit=crop&w=900&q=85", "https://images.unsplash.com/photo-1591047139829-d91aecb6caea?auto=format&fit=crop&w=900&q=85"], tag: "Just arrived" }
 ];
-const seedCategories = ["Bags", "Shoes", "Watches", "Accessories", "Clothing"];
+const seedCategories = ["Bags", "Shoes", "Watches", "Accessories", "Clothing", "Pants", "Shirts", "Jackets", "Topwear"];
 let couponsList = ["FIRSTSOVA"];
 const seedCategoryImages = {
   Bags: "https://images.unsplash.com/photo-1584917865442-de89df76afd3?auto=format&fit=crop&w=650&q=80",
   Shoes: "https://images.unsplash.com/photo-1543163521-1bf539c55dd2?auto=format&fit=crop&w=650&q=80",
   Watches: "https://images.unsplash.com/photo-1524592094714-0f0654e20314?auto=format&fit=crop&w=650&q=80",
   Accessories: "https://images.unsplash.com/photo-1511499767150-a48a237f0083?auto=format&fit=crop&w=650&q=80",
-  Clothing: "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=650&q=80"
+  Clothing: "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=650&q=80",
+  Pants: "https://images.unsplash.com/photo-1473966968600-fa801b869a1a?auto=format&fit=crop&w=650&q=80",
+  Shirts: "https://images.unsplash.com/photo-1591047139829-d91aecb6caea?auto=format&fit=crop&w=650&q=80",
+  Jackets: "https://images.unsplash.com/photo-1529139574466-a303027c1d8b?auto=format&fit=crop&w=650&q=80",
+  Topwear: "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=650&q=80"
 };
 const heroSlides = [
   { image: "https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=1500&q=90", alt: "A thoughtful everyday fashion edit", note: "THE LITTLE THINGS, WELL CHOSEN" },
@@ -40,11 +44,13 @@ const keys = { products: "sova-products-v2", categories: "sova-categories-v2", c
 const adminEmail = "zaheerrachakula@gmail.com";
 let products = readStore(keys.products, productsSeed);
 products = [...products, ...productsSeed.filter((seed) => !products.some((product) => product.id === seed.id))];
-let categories = readStore(keys.categories, seedCategories);
-let categoryImages = readStore(keys.categoryImages, seedCategoryImages);
+let categories = [...new Set([...readStore(keys.categories, seedCategories), ...seedCategories])];
+let categoryImages = { ...seedCategoryImages, ...readStore(keys.categoryImages, seedCategoryImages) };
 let promotions = [];
 let coupons = [{ code: "FIRSTSOVA", name: "First Sova order", description: "Welcome offer for your first order", discount_percent: 10, minimum_purchase: 0, active: true }];
 let reviews = [];
+let myProductReviews = [];
+let reviewPreviewUrls = [];
 let cart = readStore(keys.cart, []);
 let likes = readStore(keys.likes, []);
 let likesOwnerId = readStore(keys.likesOwner, "");
@@ -67,6 +73,7 @@ let editingAddressId = "";
 let addressFormOpen = false;
 let supabaseClient = null;
 let backendError = "";
+let productInventorySchemaReady = false;
 let teamAdminData = { staff: [], activity: [], work: [], rewards: [], support: [], error: "", loading: false, loaded: false };
 let authProviderStatus = { google: null };
 let managedCarouselSlides = [];
@@ -94,12 +101,17 @@ let shopBrand = "All";
 let shopSort = "featured";
 let shopFiltersOpen = false;
 let photoIndexes = {};
+let selectedVariantIds = {};
 let selectedProductId = sharedProductId;
 let homeSlide = 0;
 let homeCarouselSlides = heroSlides.map((slide, index) => ({ ...slide, sort_order: index, active: true }));
 let heroSwipeStart = null;
 let revealObserver = null;
 let appliedCoupon = "";
+let checkoutLines = null;
+let checkoutMode = null;
+let pendingCheckout = null;
+let productReturnPage = "Home";
 let toastTimer;
 
 function readStore(key, fallback) {
@@ -117,8 +129,57 @@ function persist(key, value) {
 }
 function esc(value) { return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 function cash(value) { return "₹" + Number(value || 0).toLocaleString("en-IN"); }
-function cartSubtotal() { return cart.reduce((sum, line) => sum + (products.find((p) => p.id === line.id)?.price || 0) * line.qty, 0); }
-function selectedCoupon() { return coupons.find((coupon) => coupon.code === appliedCoupon && coupon.active) || null; }
+function safeHttpUrl(value) {
+  const rawUrl = String(value || "").trim();
+  if (!rawUrl) return "";
+  try {
+    const url = new URL(rawUrl);
+    return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+function productVariant(product, variantId) { return product?.variants?.find((variant) => variant.id === variantId) || null; }
+function variantImageUrls(variant, product) {
+  const variantImages = Array.isArray(variant?.attributes?.image_urls)
+    ? variant.attributes.image_urls.filter((url) => typeof url === "string" && url.trim()).map((url) => url.trim())
+    : [];
+  if (variant?.attributes?.image_url && !variantImages.includes(variant.attributes.image_url)) {
+    variantImages.unshift(variant.attributes.image_url);
+  }
+  if (variantImages.length) return [...new Set(variantImages)];
+  return product?.images?.length ? [...new Set(product.images.filter(Boolean))] : [product?.image].filter(Boolean);
+}
+function productUnitPrice(product, variant) { return Math.max(0, Number(product?.price || 0) + Number(variant?.price_adjustment || 0)); }
+function variantStock(variant, product = null) {
+  const quantity = variant?.available_quantity ?? variant?.quantity;
+  if (quantity === null || quantity === undefined) return productStock(product);
+  const parsed = Number(quantity);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function productStock(product) {
+  const quantity = product?.stock_available ?? product?.stock_quantity;
+  if (quantity === null || quantity === undefined) return null;
+  const parsed = Number(quantity);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function cartProduct(line) {
+  const product = products.find((item) => item.id === line.id);
+  const variant = productVariant(product, line.variant_id);
+  return product && (!line.variant_id || variant) ? { product, variant } : null;
+}
+function cartSubtotal() {
+  return (checkoutLines || cart).reduce((sum, line) => {
+    const item = cartProduct(line);
+    return sum + (item ? productUnitPrice(item.product, item.variant) : 0) * Number(line.qty || 0);
+  }, 0);
+}
+function selectedCoupon() {
+  const now = Date.now();
+  return coupons.find((coupon) => coupon.code === appliedCoupon && coupon.active
+    && (!coupon.starts_at || new Date(coupon.starts_at).getTime() <= now)
+    && (!coupon.expires_at || new Date(coupon.expires_at).getTime() > now)) || null;
+}
 function couponDiscount() {
   const coupon = selectedCoupon();
   if (!coupon || cartSubtotal() < Number(coupon.minimum_purchase || 0)) return 0;
@@ -132,12 +193,44 @@ function clearIneligibleCoupon() {
 }
 function cartTotal() { return Math.max(0, cartSubtotal() - couponDiscount()); }
 function discount(product) { return Math.max(0, Math.round((1 - product.price / product.original) * 100)); }
+function productEntries(product) {
+  const entries = [product];
+  const seenColours = new Set();
+  (product.variants || []).filter((variant) => variant.active !== false && variant.colour).forEach((variant) => {
+    const colourKey = String(variant.colour).trim().toLowerCase();
+    if (seenColours.has(colourKey)) return;
+    seenColours.add(colourKey);
+    const colourVariants = product.variants.filter((item) => item.active !== false && String(item.colour || "").trim().toLowerCase() === colourKey);
+    const representative = colourVariants.filter((item) => variantStock(item, product) > 0)
+      .sort((a, b) => productUnitPrice(product, a) - productUnitPrice(product, b))[0] || variant;
+    const stock = colourVariants.every((item) => item.quantity === null || item.quantity === undefined)
+      ? productStock(product)
+      : colourVariants.reduce((total, item) => total + Number(variantStock(item, product) || 0), 0);
+    const images = variantImageUrls(representative, product);
+    entries.push({
+      ...product,
+      variant_id: representative.id,
+      variant_colour: variant.colour,
+      image: images[0] || product.image,
+      images,
+      video_urls: representative.attributes?.video_url ? [representative.attributes.video_url] : product.video_urls,
+      price: productUnitPrice(product, representative),
+      original: Math.max(product.original, productUnitPrice(product, representative)),
+      stock_quantity: stock,
+      stock_available: stock
+    });
+  });
+  return entries;
+}
 function toast(message) {
   const node = document.getElementById("toast");
   node.textContent = message;
   node.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => node.classList.remove("show"), 2600);
+}
+function confirmPermanentRemoval(target) {
+  return window.confirm(`Permanently delete ${target}?\n\nThis cannot be undone. Click OK to confirm, or Cancel to stay on the safer side.`);
 }
 function adminRatingMarkup(product) {
   if (product.admin_rating === null || product.admin_rating === undefined || product.admin_rating === "") return "";
@@ -149,20 +242,27 @@ function productCard(product) {
   const saved = likes.includes(product.id);
   const images = product.images?.length ? product.images : [product.image];
   const activeImage = Math.min(photoIndexes[product.id] || 0, images.length - 1);
-  return `<article class="product-card"><div class="product-photo"><img data-action="product" data-id="${esc(product.id)}" src="${esc(images[activeImage])}" alt="${esc(product.title)}" loading="lazy"><span class="product-tag" data-action="product" data-id="${esc(product.id)}">${esc(product.tag || "A Sova find")}</span><span class="discount-label" data-action="product" data-id="${esc(product.id)}">${discount(product)}% off</span>${images.length > 1 ? `<div class="photo-dots">${images.map((_, i) => `<button class="${i === activeImage ? "active" : ""}" data-action="photo" data-id="${esc(product.id)}" data-index="${i}" aria-label="Show product photo ${i + 1}"></button>`).join("")}</div>` : ""}<button class="heart ${saved ? "liked" : ""}" data-action="like" data-id="${esc(product.id)}" aria-label="${saved ? "Remove from" : "Add to"} wishlist">${saved ? "♥" : "♡"}</button><button class="quick-add" data-action="add-cart" data-id="${esc(product.id)}">Add to bag <span>＋</span></button></div><div class="product-info"><span class="product-category">${esc(product.brand || product.category)}</span><h3><button class="product-title-link" data-action="product" data-id="${esc(product.id)}">${esc(product.title)}</button></h3>${adminRatingMarkup(product)}<div class="product-prices"><strong>${cash(product.price)}</strong><del>${cash(product.original)}</del><span>Inclusive of all taxes</span></div></div></article>`;
+  const stock = productStock(product);
+  const unavailable = stock !== null && stock <= 0;
+  const variantAttribute = product.variant_id ? ` data-variant-id="${esc(product.variant_id)}"` : "";
+  const needsOptions = (product.variants || []).some((item) => item.size);
+  const quickAddAction = needsOptions ? "product" : "add-cart";
+  return `<article class="product-card"><div class="product-photo"><img data-action="product" data-id="${esc(product.id)}"${variantAttribute} src="${esc(images[activeImage])}" alt="${esc(product.title)}${product.variant_colour ? ` in ${esc(product.variant_colour)}` : ""}" loading="lazy"><span class="product-tag" data-action="product" data-id="${esc(product.id)}"${variantAttribute}>${esc(product.variant_colour ? `${product.variant_colour} · ${product.tag || "A Sova find"}` : product.tag || "A Sova find")}</span>${unavailable ? `<span class="stock-unavailable">Stock unavailable</span>` : `<span class="discount-label" data-action="product" data-id="${esc(product.id)}"${variantAttribute}>${discount(product)}% off</span>`}${images.length > 1 ? `<div class="photo-dots">${images.map((_, i) => `<button class="${i === activeImage ? "active" : ""}" data-action="photo" data-id="${esc(product.id)}" data-index="${i}" aria-label="Show product photo ${i + 1}"></button>`).join("")}</div>` : ""}<button class="heart ${saved ? "liked" : ""}" data-action="like" data-id="${esc(product.id)}" aria-label="${saved ? "Remove from" : "Add to"} wishlist">${saved ? "♥" : "♡"}</button><button class="quick-add" data-action="${quickAddAction}" data-id="${esc(product.id)}"${variantAttribute}${unavailable ? " disabled" : ""}>${unavailable ? "Unavailable" : needsOptions ? "Choose options" : "Add to bag"} <span>＋</span></button></div><div class="product-info"><span class="product-category">${esc(product.brand || product.category)}</span><h3><button class="product-title-link" data-action="product" data-id="${esc(product.id)}"${variantAttribute}>${esc(product.title)}</button></h3>${adminRatingMarkup(product)}<div class="product-prices"><strong>${cash(product.price)}</strong><del>${cash(product.original)}</del><span>Inclusive of all taxes</span></div></div></article>`;
 }
 function sectionTitle(kicker, title, action = "") { return `<div class="section-title"><div><span class="eyebrow">${kicker}</span><h2>${title}</h2></div>${action}</div>`; }
 function productRail(id, items) {
   return `<div class="product-rail-wrap"><button class="rail-control rail-prev" data-action="rail-scroll" data-target="${esc(id)}" data-direction="-1" aria-label="Scroll products left">‹</button><div class="product-grid product-rail" id="${esc(id)}" tabindex="0" aria-label="Product selection">${items.map(productCard).join("")}</div><button class="rail-control rail-next" data-action="rail-scroll" data-target="${esc(id)}" data-direction="1" aria-label="Scroll products right">›</button></div>`;
 }
 function renderHome() {
-  const featured = products.slice(0, 8);
+  const storefrontProducts = products.flatMap(productEntries);
+  const featured = storefrontProducts.slice(0, 8);
   const arrivals = products.filter((product) => ["just arrived", "new"].includes(String(product.tag || "").trim().toLowerCase()));
-  const freshFinds = (arrivals.length ? arrivals : products.slice(4, 12)).slice(0, 8);
-  const brandedProducts = products.filter((product) => product.brand?.trim()).slice(0, 8);
+  const freshFinds = (arrivals.length ? arrivals : products.slice(4, 12)).flatMap(productEntries).slice(0, 8);
+  const brandedProducts = products.filter((product) => product.brand?.trim()).slice(0, 8).flatMap(productEntries);
   const slide = homeCarouselSlides[homeSlide] || null;
+  const slideLink = safeHttpUrl(slide?.link_url);
   const heroMedia = slide
-    ? `<img data-home-hero src="${esc(slide.image)}" alt="${esc(slide.alt)}">`
+    ? `<a class="hero-image-link" data-home-link${slideLink ? ` href="${esc(slideLink)}" aria-label="View ${esc(slide.alt || "featured item")}"` : ""}><img data-home-hero src="${esc(slide.image)}" alt="${esc(slide.alt)}" fetchpriority="high"></a>`
     : `<div class="hero-image-empty">A new Sova moment is coming soon.</div>`;
   const heroNote = slide
     ? `<div class="hero-image-note"><span data-home-note>${esc(slide.note)}</span><span data-home-count>${String(homeSlide + 1).padStart(2, "0")} / ${String(homeCarouselSlides.length).padStart(2, "0")}</span></div>`
@@ -172,7 +272,7 @@ function renderHome() {
     : "";
   const celebrationCategories = ["Bags", "Clothing", "Accessories"].filter((name) => categories.includes(name));
   const categoryShelves = categories.map((category, index) => {
-    const categoryProducts = products.filter((product) => product.category === category).slice(0, 8);
+    const categoryProducts = products.filter((product) => product.category === category).flatMap(productEntries).slice(0, 8);
     if (!categoryProducts.length) return "";
     const id = `home-category-${index}`;
     return `<section class="section category-shelf category-shelf-${index % 2}">${sectionTitle(`${esc(category)} · THE SOVA EDIT`, `Explore ${esc(category.toLowerCase())}`, `<button class="underlink" data-category="${esc(category)}">Shop ${esc(category)} ↗</button>`)}${productRail(id, categoryProducts)}</section>`;
@@ -195,6 +295,17 @@ function setHomeSlide(index) {
   const slide = homeCarouselSlides[homeSlide];
   const image = document.querySelector("[data-home-hero]");
   if (!image) return;
+  const homeLink = document.querySelector("[data-home-link]");
+  const linkUrl = safeHttpUrl(slide.link_url);
+  if (homeLink) {
+    if (linkUrl) {
+      homeLink.href = linkUrl;
+      homeLink.setAttribute("aria-label", `View ${slide.alt || "featured item"}`);
+    } else {
+      homeLink.removeAttribute("href");
+      homeLink.removeAttribute("aria-label");
+    }
+  }
   image.classList.remove("hero-slide-enter");
   image.src = slide.image;
   image.alt = slide.alt;
@@ -243,7 +354,8 @@ function renderShop() {
   const brandOptions = [...new Set(categoryProducts.map((product) => String(product.brand || "").trim()).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b));
   if (shopBrand !== "All" && !brandOptions.includes(shopBrand)) shopBrand = "All";
-  let list = categoryMatches.filter((product) => shopBrand === "All" || String(product.brand || "").trim() === shopBrand);
+  let list = categoryMatches.filter((product) => shopBrand === "All" || String(product.brand || "").trim() === shopBrand)
+    .flatMap(productEntries);
   if (sort === "low") list.sort((a, b) => a.price - b.price);
   if (sort === "high") list.sort((a, b) => b.price - a.price);
   const categoryOptions = [...new Set([...categories, ...products.map((product) => product.category)])];
@@ -254,10 +366,23 @@ function renderShop() {
 function renderProductDetail() {
   const product = products.find((p) => p.id === selectedProductId);
   if (!product) return `<section class="simple-hero"><h1>This find has moved on.</h1><button class="button button-dark" data-page="Home">Back to home</button></section>`;
-  const images = product.images?.length ? product.images : [product.image];
+  const selectedVariant = productVariant(product, selectedVariantIds[product.id]);
+  const activeVariant = (selectedVariant && variantStock(selectedVariant, product) > 0 ? selectedVariant : null)
+    || product.variants?.find((variant) => variant.active !== false && variantStock(variant, product) > 0)
+    || selectedVariant
+    || product.variants?.find((variant) => variant.active !== false)
+    || null;
+  if (activeVariant) selectedVariantIds[product.id] = activeVariant.id;
+  const availableVariants = (product.variants || []).filter((variant) => variant.active !== false);
+  const variantColours = [...new Map(availableVariants.filter((variant) => variant.colour)
+    .map((variant) => [variant.colour.toLowerCase(), variant])).values()];
+  const variantSizes = [...new Set(availableVariants.filter((variant) => !variant.colour || !activeVariant?.colour || variant.colour.toLowerCase() === activeVariant.colour.toLowerCase())
+    .map((variant) => variant.size).filter(Boolean))];
+  const images = variantImageUrls(activeVariant, product);
+  const videoUrls = [...new Set([activeVariant?.attributes?.video_url, ...(product.video_urls || [])].filter(Boolean))];
   const galleryMedia = [
     ...images.map((src) => ({ type: "image", src })),
-    ...(product.video_urls || []).map((src) => ({ type: "video", src }))
+    ...videoUrls.map((src) => ({ type: "video", src }))
   ];
   const activeMediaIndex = Math.min(photoIndexes[product.id] || 0, galleryMedia.length - 1);
   const activeMedia = galleryMedia[activeMediaIndex];
@@ -266,7 +391,25 @@ function renderProductDetail() {
   const description = product.description || `Thoughtfully chosen ${product.category.toLowerCase()} with considered details and an easy, everyday feel. A little Sova lovely, made to be reached for often.`;
   const features = product.features || ["Considered design for everyday wear", "Carefully selected materials", "Packed with care in our Sova box", "Easy 7-day returns"];
   const specs = product.specs || { Category: product.category, Collection: "Sova everyday edit", Price: `${cash(product.price)} · inclusive of taxes`, Care: "Store with care; follow the included product-care card." };
-  return `<div class="product-detail-page"><button class="back-link" data-page="Home"><i class="fa-solid fa-arrow-left"></i> Go back to home</button><div class="detail-grid"><div class="detail-gallery"><div class="detail-main-image">${activeMedia.type === "video" ? `<video src="${esc(activeMedia.src)}" controls playsinline preload="metadata" aria-label="${esc(product.title)} product video"></video>` : `<img src="${esc(activeMedia.src)}" alt="${esc(product.title)}">`}${galleryMedia.length > 1 ? `<button class="gallery-arrow previous" data-action="gallery-prev" data-id="${esc(product.id)}" aria-label="Previous product media"><i class="fa-solid fa-chevron-left"></i></button><button class="gallery-arrow next" data-action="gallery-next" data-id="${esc(product.id)}" aria-label="Next product media"><i class="fa-solid fa-chevron-right"></i></button>` : ""}</div>${galleryMedia.length > 1 ? `<div class="detail-thumbnails">${galleryMedia.map((item, i) => `<button class="${i === activeMediaIndex ? "selected" : ""}" data-action="photo" data-id="${esc(product.id)}" data-index="${i}" aria-label="Show product ${item.type === "video" ? "video" : "photo"} ${i + 1}">${item.type === "video" ? `<span class="video-thumbnail"><i class="fa-solid fa-play"></i><small>VIDEO</small></span>` : `<img src="${esc(item.src)}" alt="${esc(product.title)} photo ${i + 1}">`}</button>`).join("")}</div>` : ""}</div><section class="detail-summary"><span class="eyebrow">${esc(product.brand || product.category)} · ${esc(product.category)}</span><h1>${esc(product.title)}</h1>${adminRating ? `<div class="detail-rating-link"><span>★</span> ${esc(Number(product.admin_rating).toFixed(1))} · Sova rating</div>` : ""}${detailReviews.length ? `<button class="detail-rating-link" data-action="reviews-scroll">${detailReviews.length} customer ${detailReviews.length === 1 ? "review" : "reviews"}</button>` : ""}<div class="detail-price"><strong>${cash(product.price)}</strong><del>${cash(product.original)}</del><span class="discount-label">${discount(product)}% off</span></div><p class="tax-note">Inclusive of all taxes · Free shipping over ₹1,999</p><p class="detail-description">${esc(description)}</p><div class="coupon-card"><i class="fa-solid fa-tag"></i><div><b>A little welcome treat</b><small>Use <strong>FIRSTSOVA</strong> for 10% off your order</small></div><button data-action="copy-coupon">Copy</button></div><button class="button button-dark detail-add" data-action="add-cart" data-id="${esc(product.id)}"><i class="fa-solid fa-bag-shopping"></i> Add to bag</button><button class="detail-wishlist" data-action="like" data-id="${esc(product.id)}"><i class="fa-${likes.includes(product.id) ? "solid" : "regular"} fa-heart"></i> ${likes.includes(product.id) ? "Saved to wishlist" : "Add to wishlist"}</button><div class="delivery-check"><label for="pin-check">Check delivery availability</label><div><input id="pin-check" inputmode="numeric" maxlength="6" placeholder="Enter PIN code"><button data-action="check-pin">Check</button></div><small>Delivery estimate requires a connected shipping provider.</small></div><div class="payment-note"><i class="fa-solid fa-shield-halved"></i> Payment options <span>UPI · Cards · Netbanking · COD</span></div></section></div><section class="detail-lower"><div class="detail-info"><h2>Made for your everyday</h2><p>${esc(description)}</p><h3>Why you’ll love it</h3><ul>${features.map((feature) => `<li>${esc(feature)}</li>`).join("")}</ul><details><summary>Product details & specifications</summary><dl>${Object.entries(specs).map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl></details><details><summary>Shipping, returns & care</summary><p>Shipping estimates and returns are shown as store policy preview. Connect your fulfilment and support services to publish final terms.</p></details></div><section class="detail-reviews" id="product-reviews"><div class="reviews-heading"><div><span class="eyebrow">YOUR SOVA STORIES</span><h2>Customer reviews</h2>${adminRating ? `<p>★ ${Number(product.admin_rating).toFixed(1)} · Sova rating</p>` : ""}${detailReviews.length ? `<p>${detailReviews.length} approved customer ${detailReviews.length === 1 ? "review" : "reviews"}</p>` : ""}</div><button class="button button-outline" data-action="write-review" data-id="${esc(product.id)}">Write a review</button></div><form class="review-form" id="review-form" data-product="${esc(product.id)}"><label>Your rating <select name="rating" required><option value="5">★★★★★ — Loved it</option><option value="4">★★★★☆ — Really lovely</option><option value="3">★★★☆☆ — It's nice</option><option value="2">★★☆☆☆ — Could be better</option><option value="1">★☆☆☆☆ — Not for me</option></select></label><label>Your review<textarea name="review" placeholder="What did you think of your Sova find?" required></textarea></label><label>Add a photo (image URL)<input name="photo" type="url" placeholder="https://…"></label><button class="button button-dark">Share your review</button><small>${supabaseClient ? "Reviews require a delivered order and admin approval." : "Connect Supabase to enforce verified-purchase reviews."}</small></form><div class="review-list">${detailReviews.map((review) => `<article class="review-entry"><div class="stars">${"★".repeat(Number(review.rating || 1))}${"☆".repeat(5 - Number(review.rating || 1))}</div><b>${esc(review.name)}</b><p>${esc(review.text)}</p>${review.photo ? `<img class="review-photo" src="${esc(review.photo)}" alt="Photo shared with this review" loading="lazy">` : ""}</article>`).join("") || `<p class="empty-note">No customer reviews yet.</p>`}</div></section></section></div>`;
+  const unitPrice = productUnitPrice(product, activeVariant);
+  const originalPrice = Math.max(product.original, unitPrice);
+  const activeStock = activeVariant ? variantStock(activeVariant, product) : productStock(product);
+  const outOfStock = activeStock !== null && activeStock <= 0;
+  const colorControls = variantColours.length ? `<fieldset class="variant-choice"><legend>Colour${activeVariant?.colour ? ` · ${esc(activeVariant.colour)}` : ""}</legend><div class="variant-colours">${variantColours.map((variant) => {
+    const colourKey = variant.colour.toLowerCase();
+    const colourVariants = availableVariants.filter((item) => String(item.colour || "").toLowerCase() === colourKey);
+    const colourStock = colourVariants.reduce((total, item) => total + Number(variantStock(item, product) || 0), 0);
+    const colourUnavailable = colourVariants.some((item) => variantStock(item, product) !== null) && colourStock <= 0;
+    return `<button type="button" class="variant-colour${colourKey === activeVariant?.colour?.toLowerCase() ? " selected" : ""}" data-action="select-colour" data-id="${esc(product.id)}" data-colour="${esc(variant.colour)}"${colourUnavailable ? " disabled" : ""}><img src="${esc(variantImageUrls(variant, product)[0] || product.image)}" alt=""><span>${esc(variant.colour)}${colourUnavailable ? " · Unavailable" : ""}</span></button>`;
+  }).join("")}</div></fieldset>` : "";
+  const sizeControls = variantSizes.length ? `<fieldset class="variant-choice"><legend>Size · ${esc(activeVariant?.size || variantSizes[0])}</legend><div class="variant-sizes">${variantSizes.map((size) => {
+    const matching = availableVariants.find((variant) => variant.size === size && (!activeVariant?.colour || variant.colour.toLowerCase() === activeVariant.colour.toLowerCase()));
+    const matchingStock = matching ? variantStock(matching, product) : null;
+    const sizeUnavailable = matchingStock !== null && matchingStock <= 0;
+    return `<button type="button" class="${size === activeVariant?.size ? "selected" : ""}" data-action="select-size" data-id="${esc(product.id)}" data-size="${esc(size)}"${!matching || sizeUnavailable ? " disabled" : ""}>${esc(size)}${sizeUnavailable ? " · Unavailable" : ""}</button>`;
+  }).join("")}</div></fieldset>` : "";
+  const siblingVariants = variantColours.length ? `<div class="variant-also-list"><span>Available colours</span>${variantColours.map((variant) => `<button type="button" data-action="select-colour" data-id="${esc(product.id)}" data-colour="${esc(variant.colour)}"><img src="${esc(variantImageUrls(variant, product)[0] || product.image)}" alt="${esc(variant.colour)}"><small>${esc(variant.colour)}</small></button>`).join("")}</div>` : "";
+  return `<div class="product-detail-page"><button class="back-link" data-page="Home"><i class="fa-solid fa-arrow-left"></i> Go back</button><div class="detail-grid"><div class="detail-gallery"><div class="detail-main-image">${activeMedia.type === "video" ? `<video src="${esc(activeMedia.src)}" controls playsinline preload="metadata" aria-label="${esc(product.title)} product video"></video>` : `<img src="${esc(activeMedia.src)}" alt="${esc(product.title)}">`}${galleryMedia.length > 1 ? `<button class="gallery-arrow previous" data-action="gallery-prev" data-id="${esc(product.id)}" aria-label="Previous product media"><i class="fa-solid fa-chevron-left"></i></button><button class="gallery-arrow next" data-action="gallery-next" data-id="${esc(product.id)}" aria-label="Next product media"><i class="fa-solid fa-chevron-right"></i></button>` : ""}</div>${galleryMedia.length > 1 ? `<div class="detail-thumbnails">${galleryMedia.map((item, i) => `<button class="${i === activeMediaIndex ? "selected" : ""}" data-action="photo" data-id="${esc(product.id)}" data-index="${i}" aria-label="Show product ${item.type === "video" ? "video" : "photo"} ${i + 1}">${item.type === "video" ? `<span class="video-thumbnail"><i class="fa-solid fa-play"></i><small>VIDEO</small></span>` : `<img src="${esc(item.src)}" alt="${esc(product.title)} photo ${i + 1}">`}</button>`).join("")}</div>` : ""}</div><section class="detail-summary"><span class="eyebrow">${esc(product.brand || product.category)} · ${esc(product.category)}</span><h1>${esc(product.title)}</h1>${adminRating ? `<div class="detail-rating-link"><span>★</span> ${esc(Number(product.admin_rating).toFixed(1))} · Sova rating</div>` : ""}${detailReviews.length ? `<button class="detail-rating-link" data-action="reviews-scroll">${detailReviews.length} customer ${detailReviews.length === 1 ? "review" : "reviews"}</button>` : ""}<div class="detail-price"><strong>${cash(unitPrice)}</strong>${originalPrice > unitPrice ? `<del>${cash(originalPrice)}</del><span class="discount-label">${discount({ price: unitPrice, original: originalPrice })}% off</span>` : ""}</div><p class="tax-note">Inclusive of all taxes · Free shipping over ₹1,999</p><p class="detail-description">${esc(description)}</p>${colorControls}${sizeControls}${siblingVariants}${outOfStock ? `<p class="stock-unavailable detail-stock">Stock unavailable</p>` : `<button class="button button-dark detail-add" data-action="add-cart" data-id="${esc(product.id)}"${activeVariant ? ` data-variant-id="${esc(activeVariant.id)}"` : ""}><i class="fa-solid fa-bag-shopping"></i> Add to bag</button>`}<div class="coupon-card"><i class="fa-solid fa-tag"></i><div><b>A little welcome treat</b><small>Use <strong>FIRSTSOVA</strong> for 10% off your order</small></div><button data-action="copy-coupon">Copy</button></div><button class="detail-wishlist" data-action="like" data-id="${esc(product.id)}"><i class="fa-${likes.includes(product.id) ? "solid" : "regular"} fa-heart"></i> ${likes.includes(product.id) ? "Saved to wishlist" : "Add to wishlist"}</button><div class="delivery-check"><label for="pin-check">Check delivery availability</label><div><input id="pin-check" inputmode="numeric" maxlength="6" placeholder="Enter PIN code"><button data-action="check-pin">Check</button></div><small>Delivery estimate requires a connected shipping provider.</small></div><div class="payment-note"><i class="fa-solid fa-shield-halved"></i> Payment options <span>UPI · Cards · Netbanking</span></div></section></div><section class="detail-lower"><div class="detail-info"><h2>Made for your everyday</h2><p>${esc(description)}</p><h3>Why you’ll love it</h3><ul>${features.map((feature) => `<li>${esc(feature)}</li>`).join("")}</ul><details><summary>Product details & specifications</summary><dl>${Object.entries(specs).map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl></details><details><summary>Shipping, returns & care</summary><p>Shipping estimates and returns are shown as store policy preview. Connect your fulfilment and support services to publish final terms.</p></details></div><section class="detail-reviews" id="product-reviews"><div class="reviews-heading"><div><span class="eyebrow">YOUR SOVA STORIES</span><h2>Customer reviews</h2>${adminRating ? `<p>★ ${Number(product.admin_rating).toFixed(1)} · Sova rating</p>` : ""}${detailReviews.length ? `<p>${detailReviews.length} approved customer ${detailReviews.length === 1 ? "review" : "reviews"}</p>` : ""}</div><button class="button button-outline" data-action="write-review" data-id="${esc(product.id)}">Write a review</button></div><form class="review-form" id="review-form" data-product="${esc(product.id)}"><label>Your rating <select name="rating" required><option value="5">★★★★★ — Loved it</option><option value="4">★★★★☆ — Really lovely</option><option value="3">★★★☆☆ — It's nice</option><option value="2">★★☆☆☆ — Could be better</option><option value="1">★☆☆☆☆ — Not for me</option></select></label><label>Your review<textarea name="review" placeholder="What did you think of your Sova find?" required></textarea></label><label>Add a photo (image URL)<input name="photo" type="url" placeholder="https://…"></label><button class="button button-dark">Share your review</button><small>${supabaseClient ? "Reviews require a delivered order and admin approval." : "Connect Supabase to enforce verified-purchase reviews."}</small></form><div class="review-list">${detailReviews.map((review) => `<article class="review-entry"><div class="stars">${"★".repeat(Number(review.rating || 1))}${"☆".repeat(5 - Number(review.rating || 1))}</div><b>${esc(review.name)}</b><p>${esc(review.text)}</p>${review.photo ? `<img class="review-photo" src="${esc(review.photo)}" alt="Photo shared with this review" loading="lazy">` : ""}</article>`).join("") || `<p class="empty-note">No customer reviews yet.</p>`}</div></section></section></div>`;
 }
 async function shareProduct(productId) {
   const product = products.find((item) => item.id === productId);
@@ -306,10 +449,127 @@ function renderTrack() {
 function profileAddressText(address) {
   return [address.house_street, address.landmark, address.city, address.district, address.state, address.pin_code].filter(Boolean).join(", ");
 }
+function orderItemProductId(item) {
+  return item.product_id || item.id || "";
+}
+function orderVariantLabel(item) {
+  const snapshot = item?.variant_snapshot || item?.variantSnapshot || {};
+  return [snapshot.colour || item?.colour || item?.variant_colour, snapshot.size || item?.size]
+    .filter(Boolean).join(" · ");
+}
+function reviewForOrderItem(orderItemId) {
+  return [...reviews, ...myProductReviews].find((review) => review.orderItemId === orderItemId);
+}
+function isReviewEligibleOrder(order) {
+  return String(order.status || "").toLowerCase() === "delivered"
+    && ["paid", "captured"].includes(String(order.payment_status || "").toLowerCase());
+}
+function eligibleReviewItems(productId) {
+  if (!user) return [];
+  return orders.filter(isReviewEligibleOrder).flatMap((order) => (order.items || [])
+    .filter((item) => orderItemProductId(item) === productId && item.order_item_id)
+    .map((item) => ({ ...item, order_id: order.id })));
+}
+function reviewMediaMarkup(review) {
+  return (review.media || []).map((item) => {
+    if (!item.url) return "";
+    try {
+      if (new URL(item.url, window.location.href).protocol !== "https:") return "";
+    } catch {
+      return "";
+    }
+    const label = `${review.name || "Customer"} review media`;
+    return item.type === "video"
+      ? `<video class="review-media-video" src="${esc(item.url)}" controls playsinline preload="metadata" aria-label="${esc(label)}"></video>`
+      : `<a class="review-media-image-link" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer"><img class="review-media-image" src="${esc(item.url)}" alt="${esc(label)}" loading="lazy"></a>`;
+  }).join("");
+}
+function renderCustomerReviewSection(product) {
+  const productReviews = reviews.filter((review) => review.productId === product.id && review.approved);
+  const count = productReviews.length;
+  const average = count
+    ? productReviews.reduce((sum, review) => sum + Number(review.rating || 0), 0) / count
+    : 0;
+  const distribution = [5, 4, 3, 2, 1].map((rating) => {
+    const ratingCount = productReviews.filter((review) => Number(review.rating) === rating).length;
+    const percent = count ? Math.round(ratingCount / count * 100) : 0;
+    return `<div class="review-rating-row"><span>${rating} star${rating === 1 ? "" : "s"}</span><span class="review-rating-track"><i style="width:${percent}%"></i></span><small>${ratingCount}</small></div>`;
+  }).join("");
+  const myReviews = myProductReviews.filter((review) => review.productId === product.id);
+  const actions = !user
+    ? `<button type="button" class="button button-outline" data-action="write-review" data-id="${esc(product.id)}">Sign in to rate and review</button>`
+    : eligibleReviewItems(product.id).map((item) => {
+      const existing = reviewForOrderItem(item.order_item_id);
+      return existing
+        ? `<p class="review-submission-status">${existing.approved ? "Your verified review is published." : "Your verified review is awaiting approval."} · Order ${esc(item.order_id)}</p>`
+        : `<button type="button" class="button button-outline" data-action="rate-purchase" data-id="${esc(product.id)}" data-order-item-id="${esc(item.order_item_id)}">Rate and Review · Order ${esc(item.order_id)}</button>`;
+    }).join("") || `<p class="review-purchase-note">Verified reviews are available after your paid order is delivered.</p><button type="button" class="underlink" data-page="ManageOrders">View your orders ↗</button>`;
+  const entries = productReviews.map((review) => `<article class="review-entry"><div class="stars" aria-label="${Number(review.rating || 0)} out of 5 stars">${"★".repeat(Number(review.rating || 0))}${"☆".repeat(5 - Number(review.rating || 0))}</div><b>${esc(review.name)}</b>${review.orderItemId ? `<span class="verified-purchase">Verified purchase</span>` : ""}<small>${review.createdAt ? esc(new Date(review.createdAt).toLocaleDateString("en-IN")) : ""}</small><p>${esc(review.text)}</p>${reviewMediaMarkup(review)}</article>`).join("");
+  return `<section class="detail-reviews customer-reviews" id="product-reviews">
+    <div class="reviews-heading">
+      <div><span class="eyebrow">CUSTOMER FEEDBACK</span><h2>Customer reviews</h2><p>${count ? `${count} approved ${count === 1 ? "review" : "reviews"}` : "Be the first to share a verified review."}</p></div>
+      <button type="button" class="button button-outline" data-action="reviews-scroll">View reviews</button>
+    </div>
+    <div class="review-summary">
+      <div class="review-average"><strong>${count ? average.toFixed(1) : "—"}</strong><span>${"★".repeat(Math.round(average))}${"☆".repeat(5 - Math.round(average))}</span><small>${count} customer ${count === 1 ? "rating" : "ratings"}</small></div>
+      <div class="review-rating-breakdown">${distribution}</div>
+    </div>
+    <div class="review-purchase-actions">${actions}</div>
+    ${myReviews.some((review) => !review.approved) ? `<p class="review-purchase-note">Your review and media will appear publicly after approval.</p>` : ""}
+    <div class="review-list">${entries || `<p class="empty-note">No approved reviews yet.</p>`}</div>
+  </section>`;
+}
+function hydrateAdminReviewMedia(root) {
+  root.querySelectorAll('[data-action="remove-review"]').forEach((button) => {
+    const review = reviews.find((item) => item.id === button.dataset.id);
+    const row = button.closest(".admin-row");
+    if (!review?.media?.length || !row || row.querySelector(".admin-review-media")) return;
+    const media = document.createElement("div");
+    media.className = "admin-review-media";
+    media.innerHTML = reviewMediaMarkup(review);
+    row.insertBefore(media, row.querySelector('[data-action="approve-review"]') || button);
+  });
+}
+function openReviewComposer(productId, orderItemId) {
+  if (!user) { loginModal(); return; }
+  if (!supabaseClient) { toast("Customer reviews are available after the store is connected."); return; }
+  if (!eligibleReviewItems(productId).some((item) => item.order_item_id === orderItemId)) {
+    toast("A paid, delivered order is required to review this item.");
+    return;
+  }
+  if (reviewForOrderItem(orderItemId)) {
+    toast("You have already submitted a review for this purchased item.");
+    return;
+  }
+  reviewPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+  reviewPreviewUrls = [];
+  openModal(`<div class="modal-top"><span class="eyebrow">VERIFIED CUSTOMER REVIEW</span><button type="button" class="modal-x" data-action="close">×</button></div><h2>Share your experience.</h2><p>${esc(productTitle(productId))}</p><form id="review-form" data-product="${esc(productId)}" data-order-item-id="${esc(orderItemId)}"><label>Your rating<select name="rating" required><option value="5">★★★★★ — Loved it</option><option value="4">★★★★☆ — Really lovely</option><option value="3">★★★☆☆ — It's nice</option><option value="2">★★☆☆☆ — Could be better</option><option value="1">★☆☆☆☆ — Not for me</option></select></label><label>Your review<textarea name="review" maxlength="3000" placeholder="What did you think of your purchase?" required></textarea></label><label class="review-upload-label">Photos or videos (up to 5)<input id="review-media-files" name="media" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" multiple><small>JPG, PNG, WebP, MP4, WebM or MOV. Photos up to 8 MB; videos up to 50 MB.</small></label><div id="review-media-preview" class="review-media-preview" aria-live="polite"></div><button type="submit" class="button button-dark full-button">Submit review</button><small class="fine-print">Reviews are limited to verified, delivered purchases and are published after approval.</small></form>`);
+}
+function productTitle(productId) {
+  return products.find((product) => product.id === productId)?.title || "Purchased Sova item";
+}
 function profileOrderCard(order) {
   const address = order.address_snapshot || {};
-  const items = order.item || (Array.isArray(order.items) ? order.items.map((item) => item.title || item.product_title || item.product_id).join(", ") : "Order details unavailable");
-  return `<article class="profile-order-card"><div class="profile-order-heading"><div><span class="eyebrow">ORDER ${esc(order.id)}</span><h3>${esc(order.status || "Processing")}</h3></div><strong>${cash(order.amount)}</strong></div><p>${esc(order.date || "")} · ${esc(items)}</p>${order.payment_status ? `<p><b>Payment:</b> ${esc(order.payment_status)}${order.payment_method ? ` · ${esc(order.payment_method)}` : ""}</p>` : ""}<p><b>Deliver to:</b> ${esc(address.receiver_name || order.name || customerProfile?.full_name || "")}${address.phone ? ` · ${esc(address.phone)}` : ""}<br>${esc(profileAddressText(address) || address.city || "Delivery address on order")}</p>${order.tracking_number ? `<small>${esc(order.carrier || "Shipment")} · Tracking / AWB: ${esc(order.tracking_number)}</small>` : ""}</article>`;
+  const items = Array.isArray(order.items) ? order.items : [];
+  const itemRows = items.map((item) => {
+    const productId = orderItemProductId(item);
+    const orderItemId = item.order_item_id || "";
+    const title = item.title || item.product_title || productId || "Item";
+    const quantity = Number(item.quantity || item.qty || 1);
+    const variantLabel = orderVariantLabel(item);
+    const existing = orderItemId ? reviewForOrderItem(orderItemId) : null;
+    const rateAction = isReviewEligibleOrder(order) && orderItemId && productId
+      ? existing
+        ? `<small class="review-submission-status">${existing.approved ? "Review published" : "Review awaiting approval"}</small>`
+        : `<button type="button" class="button button-outline" data-action="rate-purchase" data-id="${esc(productId)}" data-order-item-id="${esc(orderItemId)}">Rate and Review</button>`
+      : `<small class="review-purchase-note">${order.status === "Delivered" ? "Verified payment required to review." : "Review available after delivery."}</small>`;
+    const feedbackAction = productId
+      ? `<button type="button" class="underlink" data-action="customer-feedback" data-id="${esc(productId)}">Customer Feedback</button>`
+      : "";
+    return `<div class="profile-order-item"><div><b>${esc(title)}</b><small>${variantLabel ? `${esc(variantLabel)} · ` : ""}Quantity: ${quantity}</small></div><div class="profile-order-review-actions">${rateAction}${feedbackAction}</div></div>`;
+  }).join("");
+  const summaryItems = order.item || items.map((item) => item.title || item.product_title || item.product_id).join(", ") || "Order details unavailable";
+  return `<article class="profile-order-card"><div class="profile-order-heading"><div><span class="eyebrow">ORDER ${esc(order.id)}</span><h3>${esc(order.status || "Processing")}</h3></div><strong>${cash(order.amount)}</strong></div><p>${esc(order.date || "")} · ${esc(summaryItems)}</p><div class="profile-order-items">${itemRows}</div>${order.payment_status ? `<p><b>Payment:</b> ${esc(order.payment_status)}${order.payment_method ? ` · ${esc(order.payment_method)}` : ""}</p>` : ""}<p><b>Deliver to:</b> ${esc(address.receiver_name || order.name || customerProfile?.full_name || "")}${address.phone ? ` · ${esc(address.phone)}` : ""}<br>${esc(profileAddressText(address) || address.city || "Delivery address on order")}</p>${order.tracking_number ? `<small>${esc(order.carrier || "Shipment")} · Tracking / AWB: ${esc(order.tracking_number)}</small>` : ""}</article>`;
 }
 function renderProfileAddressForm(address = {}) {
   const addressTypes = ["Home", "Work", "Other"];
@@ -356,12 +616,17 @@ function renderWishlistPage() {
   return `<section class="profile-page">${accountPageHeader("SAVED FOR A SUNNY DAY", "Your wishlist", "Keep the finds you love together and come back to them whenever you are ready.")}<div class="profile-content"><section class="profile-card"><div class="section-title"><div><span class="eyebrow">YOUR SAVED FINDS</span><h2>${savedProducts.length} ${savedProducts.length === 1 ? "item" : "items"}</h2></div><button class="underlink" data-page="Shop">Keep exploring ↗</button></div><div class="product-grid">${savedProducts.map(productCard).join("") || `<p class="empty-note">Your wishlist is waiting for its first little love. <button class="underlink" data-page="Shop">Find something lovely ↗</button></p>`}</div>${wishlistError ? `<p class="notice" role="alert">Wishlist sync issue: ${esc(wishlistError)}</p>` : ""}</section>${accountSignout()}</div></section>`;
 }
 function renderBagPage() {
-  const lines = cart.map((line) => ({ line, product: products.find((product) => product.id === line.id) }));
+  const lines = cart.map((line) => ({ line, item: cartProduct(line) }));
   const subtotal = cartSubtotal();
   const savings = couponDiscount();
   const activeCoupon = selectedCoupon();
   const belowCouponMinimum = activeCoupon && subtotal < Number(activeCoupon.minimum_purchase || 0);
-  return `<section class="profile-page">${accountPageHeader("YOUR SOVA BAG", "Shopping bag", "Review your choices, update quantities and continue to secure checkout.")}<div class="profile-content"><div class="bag-layout"><section class="profile-card"><div class="section-title"><div><span class="eyebrow">YOUR FINDS</span><h2>${cart.reduce((total, line) => total + Number(line.qty || 1), 0)} items</h2></div><button class="underlink" data-page="Shop">Continue shopping ↗</button></div><div class="bag-lines">${lines.map(({ line, product }) => product ? `<article class="bag-line"><button class="bag-image" data-action="product" data-id="${esc(product.id)}"><img src="${esc(product.image)}" alt="${esc(product.title)}"></button><div class="bag-line-details"><span class="product-category">${esc(product.brand || product.category)}</span><button class="bag-product-title" data-action="product" data-id="${esc(product.id)}">${esc(product.title)}</button><strong>${cash(product.price)}</strong><div class="bag-quantity"><button data-action="bag-quantity" data-id="${esc(product.id)}" data-delta="-1" aria-label="Decrease quantity">−</button><span>${Number(line.qty || 1)}</span><button data-action="bag-quantity" data-id="${esc(product.id)}" data-delta="1" aria-label="Increase quantity">+</button><button class="underlink remove-link" data-action="remove-cart" data-id="${esc(product.id)}">Remove</button></div></div></article>` : `<article class="bag-line"><p>This item is no longer available.</p><button class="underlink remove-link" data-action="remove-cart" data-id="${esc(line.id)}">Remove</button></article>`).join("") || `<p class="empty-note">Your bag is ready for something lovely. <button class="underlink" data-page="Shop">Explore the collection ↗</button></p>`}</div></section><aside class="profile-card bag-summary"><span class="eyebrow">ORDER SUMMARY</span><h2>Ready when you are.</h2><div class="coupon-entry"><form id="coupon-form" class="coupon-form"><input name="code" value="${esc(appliedCoupon)}" placeholder="Coupon code" aria-label="Coupon code"><button class="button button-outline">Apply</button></form><button type="button" class="button button-outline" data-action="available-coupons" data-origin="bag-page">Coupons</button></div>${activeCoupon ? `<div class="coupon-applied"><span>${esc(activeCoupon.name)} · ${Number(activeCoupon.discount_percent)}% off</span><button class="underlink" data-action="remove-coupon">Remove</button></div>${belowCouponMinimum ? `<p class="notice">Minimum purchase of ${cash(activeCoupon.minimum_purchase)} is required to apply this coupon.</p>` : ""}` : ""}<div><span>Items subtotal</span><strong>${cash(subtotal)}</strong></div>${savings ? `<div><span>Discount</span><strong>−${cash(savings)}</strong></div>` : ""}<div><span>Shipping & taxes</span><strong>Calculated at checkout</strong></div><div class="bag-total"><span>Items total</span><strong>${cash(Math.max(0, subtotal - savings))}</strong></div><button class="button button-dark full-button" data-action="checkout"${cart.length ? "" : " disabled"}>Continue to checkout ↗</button><small>Final shipping and tax are calculated from your delivery address at checkout.</small></aside></div>${accountSignout()}</div></section>`;
+  return `<section class="profile-page">${accountPageHeader("YOUR SOVA BAG", "Shopping bag", "Review your choices, update quantities and continue to secure checkout.")}<div class="profile-content"><div class="bag-layout"><section class="profile-card"><div class="section-title"><div><span class="eyebrow">YOUR FINDS</span><h2>${cart.reduce((total, line) => total + Number(line.qty || 1), 0)} items</h2></div><button class="underlink" data-page="Shop">Continue shopping ↗</button></div><div class="bag-lines">${lines.map(({ line, item }) => item ? (() => {
+    const { product, variant } = item;
+    const price = productUnitPrice(product, variant);
+    const variantId = line.variant_id || "";
+    return `<article class="bag-line"><button class="bag-image" data-action="product" data-id="${esc(product.id)}"${variantId ? ` data-variant-id="${esc(variantId)}"` : ""}><img src="${esc(variantImageUrls(variant, product)[0] || product.image)}" alt="${esc(product.title)}"></button><div class="bag-line-details"><span class="product-category">${esc(product.brand || product.category)}</span><button class="bag-product-title" data-action="product" data-id="${esc(product.id)}"${variantId ? ` data-variant-id="${esc(variantId)}"` : ""}>${esc(product.title)}</button>${variant?.colour || variant?.size ? `<small class="bag-variant-label">${esc([variant.colour, variant.size].filter(Boolean).join(" · "))}</small>` : ""}<strong>${cash(price)}</strong><div class="bag-quantity"><button data-action="bag-quantity" data-id="${esc(product.id)}" data-variant-id="${esc(variantId)}" data-delta="-1" aria-label="Decrease quantity">−</button><span>${Number(line.qty || 1)}</span><button data-action="bag-quantity" data-id="${esc(product.id)}" data-variant-id="${esc(variantId)}" data-delta="1" aria-label="Increase quantity">+</button><button class="underlink remove-link" data-action="remove-cart" data-id="${esc(product.id)}" data-variant-id="${esc(variantId)}">Remove</button></div></div></article>`;
+  })() : `<article class="bag-line"><p>This item is no longer available.</p><button class="underlink remove-link" data-action="remove-cart" data-id="${esc(line.id)}" data-variant-id="${esc(line.variant_id || "")}">Remove</button></article>`).join("") || `<p class="empty-note">Your bag is ready for something lovely. <button class="underlink" data-page="Shop">Explore the collection ↗</button></p>`}</div></section><aside class="profile-card bag-summary"><span class="eyebrow">ORDER SUMMARY</span><h2>Ready when you are.</h2><div class="coupon-entry"><form id="coupon-form" class="coupon-form"><input name="code" value="${esc(appliedCoupon)}" placeholder="Coupon code" aria-label="Coupon code"><button class="button button-outline">Apply</button></form><button type="button" class="button button-outline" data-action="available-coupons" data-origin="bag-page">Coupons</button></div>${activeCoupon ? `<div class="coupon-applied"><span>${esc(activeCoupon.name)} · ${Number(activeCoupon.discount_percent)}% off</span><button class="underlink" data-action="remove-coupon">Remove</button></div>${belowCouponMinimum ? `<p class="notice">Minimum purchase of ${cash(activeCoupon.minimum_purchase)} is required to apply this coupon.</p>` : ""}` : ""}<div><span>Items subtotal</span><strong>${cash(subtotal)}</strong></div>${savings ? `<div><span>Discount</span><strong>−${cash(savings)}</strong></div>` : ""}<div><span>Shipping & taxes</span><strong>Calculated at checkout</strong></div><div class="bag-total"><span>Items total</span><strong>${cash(Math.max(0, subtotal - savings))}</strong></div><button class="button button-dark full-button" data-action="checkout"${cart.length ? "" : " disabled"}>Continue to checkout ↗</button><small>Final shipping and tax are calculated from your delivery address at checkout.</small></aside></div>${accountSignout()}</div></section>`;
 }
 function renderSecurityPrivacy() {
   const provider = authSession?.user?.app_metadata?.provider || "email";
@@ -392,7 +657,11 @@ function renderContent() {
   return renderHome();
 }
 function renderCouponAdminPanel() {
-  return `<div class="admin-panel"><div class="section-title"><div><span class="eyebrow">CUSTOMER OFFERS</span><h2>Coupons</h2></div><button class="button button-dark" data-action="new-coupon">＋ Add coupon</button></div><p class="fine-print">Active coupons appear in the customer bag. Discount and minimum purchase are checked again against live prices on the server at checkout.</p>${coupons.map((coupon) => `<div class="admin-row coupon-admin-row"><span><b>${esc(coupon.name || coupon.code)} · ${Number(coupon.discount_percent)}% off</b><small>${esc(coupon.code)} · Minimum ${cash(coupon.minimum_purchase)} · ${esc(coupon.description || "No reason added")}</small></span><span class="admin-record-count">${coupon.active ? "Active" : "Inactive"}</span><button class="underlink" data-action="edit-coupon" data-code="${esc(coupon.code)}">Edit</button><button class="underlink" data-action="toggle-coupon" data-code="${esc(coupon.code)}" data-active="${coupon.active ? "false" : "true"}">${coupon.active ? "Disable" : "Enable"}</button><button class="underlink remove-link" data-action="delete-coupon" data-code="${esc(coupon.code)}">Delete</button></div>`).join("") || `<p class="empty-note">No coupons yet. Create one to make it available in the customer bag.</p>`}</div>`;
+  return `<div class="admin-panel"><div class="section-title"><div><span class="eyebrow">CUSTOMER OFFERS</span><h2>Coupons</h2></div><button class="button button-dark" data-action="new-coupon">＋ Add coupon</button></div><p class="fine-print">Active coupons appear in the customer bag. Discount, minimum purchase and expiry are checked again against live prices on the server at checkout.</p>${coupons.map((coupon) => {
+    const expired = coupon.expires_at && new Date(coupon.expires_at).getTime() <= Date.now();
+    const expiry = coupon.expires_at ? ` · Expires ${new Date(coupon.expires_at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}` : "";
+    return `<div class="admin-row coupon-admin-row"><span><b>${esc(coupon.name || coupon.code)} · ${Number(coupon.discount_percent)}% off</b><small>${esc(coupon.code)} · Minimum ${cash(coupon.minimum_purchase)}${expiry} · ${esc(coupon.description || "No reason added")}</small></span><span class="admin-record-count">${expired ? "Expired" : coupon.active ? "Active" : "Inactive"}</span><button class="underlink" data-action="edit-coupon" data-code="${esc(coupon.code)}">Edit</button><button class="underlink" data-action="toggle-coupon" data-code="${esc(coupon.code)}" data-active="${coupon.active ? "false" : "true"}">${coupon.active ? "Disable" : "Enable"}</button><button class="underlink remove-link" data-action="delete-coupon" data-code="${esc(coupon.code)}">Delete</button></div>`;
+  }).join("") || `<p class="empty-note">No coupons yet. Create one to make it available in the customer bag.</p>`}</div>`;
 }
 async function loadTeamAdminData() {
   if (!supabaseClient || !hasAdminAccess(user) || teamAdminData.loading) return;
@@ -532,7 +801,7 @@ function renderAdmin() {
     content = `<div class="shipment-dashboard"><div class="shipment-dashboard-stats"><article><span>AWB assigned</span><strong>${withAwb}</strong><small>Orders with a carrier number</small></article><article><span>Awaiting AWB</span><strong>${awaitingAwb}</strong><small>Dispatched or shipped orders</small></article><article><span>In transit</span><strong>${inTransit}</strong><small>Recorded shipment status</small></article><article><span>Delivered</span><strong>${delivered}</strong><small>Recorded delivery status</small></article></div><div class="admin-panel"><div class="section-title shipment-dashboard-heading"><div><span class="eyebrow">FULFILMENT</span><h2>Shipment tracking</h2><p>Search orders by ID or AWB, then open the order to update shipment details or view carrier-reported events.</p></div><input id="admin-order-search" type="search" value="${esc(adminOrderQuery)}" placeholder="Search order ID or AWB" aria-label="Search order ID or AWB"></div>${ordersTable(adminOrderRows())}<div class="notice">Only carrier-confirmed events should be recorded as scans. Manually entered shipment details are labelled separately.</div></div></div>`;
   }
   else if (sub === "Promotions") content = `<div class="admin-panel"><div class="section-title"><div><span class="eyebrow">SEASONAL CAMPAIGNS</span><h2>Festival banners & marquee</h2></div><button class="button button-dark" data-action="new-promotion">＋ Add promotion</button></div>${promotions.map((promotion) => `<div class="admin-row"><span><b>${esc(promotion.festival_name)}</b><small>${esc(promotion.offer_text)} · ${new Date(promotion.starts_at).toLocaleString("en-IN")} – ${new Date(promotion.ends_at).toLocaleString("en-IN")} · ${promotion.enabled ? "Enabled" : "Disabled"}</small></span><button class="underlink" data-action="edit-promotion" data-id="${esc(promotion.id)}">Edit</button><button class="underlink" data-action="toggle-promotion" data-id="${esc(promotion.id)}" data-enabled="${promotion.enabled ? "false" : "true"}">${promotion.enabled ? "Disable" : "Enable"}</button><button class="underlink remove-link" data-action="remove-promotion" data-id="${esc(promotion.id)}">Remove</button></div>`).join("") || `<p class="empty-note">No promotions scheduled.</p>`}<div class="notice">Promotions display on the customer homepage only between their scheduled dates. Images can be uploaded to the secured Supabase promotion bucket.</div></div>`;
-  else if (sub === "Home carousel") content = `<div class="admin-panel"><div class="section-title"><div><span class="eyebrow">HOMEPAGE STORY</span><h2>Home carousel</h2></div><button class="button button-dark" data-action="new-carousel-slide">＋ Add slide</button></div><p class="fine-print">Manage as many slides as you need. Set the display order, replace an image by URL or upload, edit the caption, or turn a slide off without deleting it.</p>${carouselError ? `<div class="notice" role="alert">Carousel data could not be loaded: ${esc(carouselError)}. Apply the latest supabase-setup.sql, then refresh this page.</div>` : ""}${managedCarouselSlides.map((slide, index) => `<article class="carousel-slide-admin"><img src="${esc(slide.image)}" alt="${esc(slide.alt)}" loading="lazy"><form class="carousel-edit-form" data-slide-id="${esc(slide.id)}"><label>Image URL<input type="url" name="image_url" value="${esc(slide.image)}"></label><label>Upload replacement<input type="file" name="imageFile" accept="image/jpeg,image/png,image/webp"></label><label>Image description<input name="alt_text" value="${esc(slide.alt)}" maxlength="240" required></label><label>Caption<input name="note" value="${esc(slide.note)}" maxlength="120"></label><label>Display order<input type="number" name="sort_order" value="${Number(slide.sort_order ?? index)}" step="1" required></label><label class="carousel-active"><input type="checkbox" name="active"${slide.active ? " checked" : ""}> Show on homepage</label><div class="carousel-slide-actions"><button class="button button-outline">Save changes</button><button type="button" class="underlink remove-link" data-action="delete-carousel-slide" data-id="${esc(slide.id)}">Remove</button></div></form></article>`).join("") || `<p class="empty-note">${carouselError ? "No slides are available until the carousel table is set up." : "No carousel slides yet. Add the first image to the homepage."}</p>`}</div>`;
+  else if (sub === "Home carousel") content = `<div class="admin-panel"><div class="section-title"><div><span class="eyebrow">HOMEPAGE STORY</span><h2>Home carousel</h2></div><button class="button button-dark" data-action="new-carousel-slide">＋ Add slide</button></div><p class="fine-print">Manage as many slides as you need. Set the display order, add an optional click-through URL, replace an image by URL or upload, edit the caption, or turn a slide off without deleting it.</p>${carouselError ? `<div class="notice" role="alert">Carousel data could not be loaded: ${esc(carouselError)}. Apply the latest supabase-setup.sql, then refresh this page.</div>` : ""}${managedCarouselSlides.map((slide, index) => `<article class="carousel-slide-admin"><img src="${esc(slide.image)}" alt="${esc(slide.alt)}" loading="lazy"><form class="carousel-edit-form" data-slide-id="${esc(slide.id)}"><label>Image URL<input type="url" name="image_url" value="${esc(slide.image)}"></label><label>Upload replacement<input type="file" name="imageFile" accept="image/jpeg,image/png,image/webp"></label><label>Product or page URL (optional)<input type="url" name="link_url" value="${esc(slide.link_url || "")}" placeholder="https://your-store.com/product"></label><label>Image description<input name="alt_text" value="${esc(slide.alt)}" maxlength="240" required></label><label>Caption<input name="note" value="${esc(slide.note)}" maxlength="120"></label><label>Display order<input type="number" name="sort_order" value="${Number(slide.sort_order ?? index)}" step="1" required></label><label class="carousel-active"><input type="checkbox" name="active"${slide.active ? " checked" : ""}> Show on homepage</label><div class="carousel-slide-actions"><button class="button button-outline">Save changes</button><button type="button" class="underlink remove-link" data-action="delete-carousel-slide" data-id="${esc(slide.id)}">Remove</button></div></form></article>`).join("") || `<p class="empty-note">${carouselError ? "No slides are available until the carousel table is set up." : "No carousel slides yet. Add the first image to the homepage."}</p>`}</div>`;
   const backendNotice = backendError ? `<div class="auth-error admin-backend-error" role="alert">Supabase could not load the admin records: ${esc(backendError)}. Run the current setup SQL in Supabase and refresh; sample data is not shown as live business data.</div>` : "";
   return `<section class="admin-view">${adminHeader}<div class="admin-content">${backendNotice}${content}</div></section>`;
 }
@@ -562,7 +831,10 @@ async function orderDetailsModal(order) {
       else shipmentEvents = eventResult.data;
     }
   }
-  const itemRows = lineItems.map((item) => `<div class="admin-detail-row"><span>${esc(item.title || item.product_title || item.product_id || "Item")} × ${Number(item.quantity || item.qty || 1)}</span><strong>${cash(Number(item.selling_unit_price || item.unit_price || item.price || 0) * Number(item.quantity || item.qty || 1))}</strong></div>`).join("");
+  const itemRows = lineItems.map((item) => {
+    const variantLabel = orderVariantLabel(item);
+    return `<div class="admin-detail-row"><span>${esc(item.title || item.product_title || item.product_id || "Item")}${variantLabel ? ` · ${esc(variantLabel)}` : ""} × ${Number(item.quantity || item.qty || 1)}</span><strong>${cash(Number(item.selling_unit_price || item.unit_price || item.price || 0) * Number(item.quantity || item.qty || 1))}</strong></div>`;
+  }).join("");
   const historyRows = statusHistory.map((item) => `<div class="admin-detail-row"><span>${esc(item.from_status || "Created")} → ${esc(item.to_status)}${item.note ? ` · ${esc(item.note)}` : ""}</span><small>${esc(new Date(item.changed_at).toLocaleString("en-IN"))}</small></div>`).join("");
   const eventSourceLabel = (source) => source === "carrier_webhook" ? "Carrier webhook" : source === "carrier_api" ? "Carrier API" : "Manually recorded";
   const eventRows = shipmentEvents.map((item) => `<div class="admin-detail-row"><span>${esc(item.description)}${item.location ? ` · ${esc(item.location)}` : ""}<small>${eventSourceLabel(item.source)}</small></span><small>${esc(new Date(item.occurred_at).toLocaleString("en-IN"))}</small></div>`).join("");
@@ -656,6 +928,41 @@ function render() {
   } else {
     app.innerHTML = renderContent();
   }
+  if (currentPage === "Product") {
+    const product = products.find((item) => item.id === selectedProductId);
+    const reviewSection = app.querySelector("#product-reviews");
+    if (product && reviewSection) reviewSection.outerHTML = renderCustomerReviewSection(product);
+  }
+  if (isAdminRoute) hydrateAdminReviewMedia(app);
+  const productBackButton = app.querySelector(".product-detail-page .back-link");
+  if (productBackButton) {
+    productBackButton.removeAttribute("data-page");
+    productBackButton.dataset.action = "go-back";
+    productBackButton.innerHTML = '<i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Go Back';
+  }
+  const addToBagButton = app.querySelector(".product-detail-page .detail-add");
+  if (addToBagButton) {
+    const buyNowButton = document.createElement("button");
+    buyNowButton.type = "button";
+    buyNowButton.className = "button button-outline detail-buy-now";
+    buyNowButton.dataset.action = "buy-now";
+    buyNowButton.dataset.id = addToBagButton.dataset.id;
+    if (addToBagButton.dataset.variantId) buyNowButton.dataset.variantId = addToBagButton.dataset.variantId;
+    buyNowButton.innerHTML = '<i class="fa-solid fa-bolt" aria-hidden="true"></i> Buy Now';
+    addToBagButton.insertAdjacentElement("afterend", buyNowButton);
+  }
+  const deliveryCheck = app.querySelector(".product-detail-page .delivery-check");
+  if (deliveryCheck) {
+    const deliveryNote = deliveryCheck.querySelector("small");
+    if (deliveryNote) deliveryNote.textContent = "Enter a 6-digit PIN to check live courier availability and delivery estimate.";
+    const deliveryStatus = document.createElement("small");
+    deliveryStatus.id = "pin-check-result";
+    deliveryStatus.setAttribute("role", "status");
+    deliveryStatus.setAttribute("aria-live", "polite");
+    deliveryCheck.append(deliveryStatus);
+  }
+  const paymentOptions = app.querySelector(".product-detail-page .payment-note span");
+  if (paymentOptions) paymentOptions.textContent = "Razorpay · UPI · Credit/debit cards · Netbanking";
   const productMainMedia = app.querySelector(".detail-main-image");
   if (productMainMedia) {
     const productVideo = productMainMedia.querySelector("video");
@@ -701,7 +1008,10 @@ function openWideModal(markup) {
   openModal(markup);
   document.querySelector("#modal .modal-card")?.classList.add("modal-card-wide");
 }
-function closeModal() {
+function closeModal(preservePendingCheckout = false) {
+  checkoutLines = null;
+  checkoutMode = null;
+  if (!preservePendingCheckout) pendingCheckout = null;
   qrCreationId += 1;
   if (qrPaymentPollTimer) clearInterval(qrPaymentPollTimer);
   if (qrPaymentExpiryTimer) clearTimeout(qrPaymentExpiryTimer);
@@ -718,6 +1028,8 @@ function closeModal() {
   const modal = document.getElementById("modal");
   modal.classList.remove("open");
   modal.setAttribute("aria-hidden", "true");
+  reviewPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+  reviewPreviewUrls = [];
   modal.innerHTML = "";
 }
 function loginModal() {
@@ -775,7 +1087,7 @@ async function authAction(action, form) {
   }
   if (result?.error) { toast(authErrorMessage(result.error)); return; }
   if (action === "signup") { window.SOVA_LOG_ANALYTICS?.("sign_up", { method: "email" }); toast("Check your inbox to confirm your email address."); return; }
-  if (result?.data?.session) { authSession = result.data.session; user = userFromAuthUser(result.data.user); closeModal(); render(); toast(`Welcome${user.name ? `, ${user.name.split(" ")[0]}` : ""} ♡`); }
+  if (result?.data?.session) { authSession = result.data.session; user = userFromAuthUser(result.data.user); closeModal(true); render(); toast(`Welcome${user.name ? `, ${user.name.split(" ")[0]}` : ""} ♡`); }
 }
 function userFromAuthUser(authUser) {
   if (!authUser) return null;
@@ -883,32 +1195,25 @@ async function refreshCloudCatalog() {
     .select("id,title,brand,category,price,original,tax_rate,admin_rating,image,images,video_urls,tag,description,features,specs,active,sku,status,created_at")
     .order("created_at", { ascending: false });
   if (!isAdmin) productQuery = productQuery.eq("active", true).eq("status", "published");
-  let [productResult, categoryResult, reviewResult, couponResult] = await Promise.all([
+  let promotionQuery = supabaseClient.from("promotions").select("*").order("starts_at", { ascending: true });
+  if (!isAdmin) promotionQuery = promotionQuery.eq("enabled", true).lte("starts_at", new Date().toISOString()).gt("ends_at", new Date().toISOString());
+  let [productResult, categoryResult, reviewResult, couponResult, variantResult, inventoryResult, promotionResult, carouselResult] = await Promise.all([
     productQuery,
     supabaseClient.from("categories").select("*").order("sort_order", { ascending: true }),
     (() => {
-      let query = supabaseClient.from("reviews").select("*").order("created_at", { ascending: false });
-      return isAdmin ? query : query.eq("approved", true);
+      return supabaseClient.from("reviews").select("*").order("created_at", { ascending: false });
     })(),
     (() => {
       let query = supabaseClient.from("coupons").select("*").order("created_at", { ascending: false });
       return isAdmin ? query : query.eq("active", true);
-    })()
+    })(),
+    supabaseClient.from("product_variants")
+      .select("id,product_id,sku,size,colour,attributes,price_adjustment,quantity,available_quantity,active,created_at")
+      .order("created_at", { ascending: true }),
+    supabaseClient.from("inventory").select("product_id,quantity,available_quantity"),
+    promotionQuery,
+    supabaseClient.from("home_carousel").select("*").order("sort_order", { ascending: true }).order("created_at", { ascending: true })
   ]);
-  if (!isCurrentAccount()) return;
-  if (productResult.error?.code === "42703" && /brand|tax_rate|admin_rating|sku|status|video_urls/.test(productResult.error.message)) {
-    let compatibleQuery = supabaseClient.from("products")
-      .select("id,title,category,price,original,image,images,tag,description,features,specs,active,created_at")
-      .order("created_at", { ascending: false });
-    if (!isAdmin) compatibleQuery = compatibleQuery.eq("active", true);
-    productResult = await compatibleQuery;
-    if (!isCurrentAccount()) return;
-  }
-  let promotionQuery = supabaseClient.from("promotions").select("*").order("starts_at", { ascending: true });
-  if (!isAdmin) promotionQuery = promotionQuery.eq("enabled", true).lte("starts_at", new Date().toISOString()).gt("ends_at", new Date().toISOString());
-  const promotionResult = await promotionQuery;
-  if (!isCurrentAccount()) return;
-  const carouselResult = await supabaseClient.from("home_carousel").select("*").order("sort_order", { ascending: true }).order("created_at", { ascending: true });
   if (!isCurrentAccount()) return;
   if (carouselResult.error) {
     carouselError = carouselResult.error.message;
@@ -917,36 +1222,71 @@ async function refreshCloudCatalog() {
   } else {
     carouselError = "";
     managedCarouselSlides = carouselResult.data.map((row) => ({
-      id: row.id, image: row.image_url, alt: row.alt_text, note: row.note,
+      id: row.id, image: row.image_url, alt: row.alt_text, note: row.note, link_url: row.link_url || "",
       sort_order: Number(row.sort_order), active: Boolean(row.active)
     }));
-    homeCarouselSlides = managedCarouselSlides.filter((slide) => slide.active);
-    if (homeSlide >= homeCarouselSlides.length) homeSlide = 0;
+    const nextHomeSlides = managedCarouselSlides.filter((slide) => slide.active);
+    const previousOrder = homeCarouselSlides.map((slide) => slide.id || slide.image);
+    const nextOrder = nextHomeSlides.map((slide) => slide.id || slide.image);
+    const orderChanged = previousOrder.length !== nextOrder.length
+      || previousOrder.some((id, index) => id !== nextOrder[index]);
+    homeCarouselSlides = nextHomeSlides;
+    if (orderChanged || homeSlide >= homeCarouselSlides.length) homeSlide = 0;
+    if (!isAdminRoute && currentPage === "Home") render();
   }
-  const [costResult, inventoryResult] = isAdmin ? await Promise.all([
-    supabaseClient.from("product_costs").select("product_id,unit_cost"),
-    supabaseClient.from("inventory").select("product_id,quantity")
-  ]) : [null, null];
+  if (productResult.error?.code === "42703" && /brand|tax_rate|admin_rating|sku|status|video_urls/.test(productResult.error.message)) {
+    let compatibleQuery = supabaseClient.from("products")
+      .select("id,title,category,price,original,image,images,tag,description,features,specs,active,created_at")
+      .order("created_at", { ascending: false });
+    if (!isAdmin) compatibleQuery = compatibleQuery.eq("active", true);
+    productResult = await compatibleQuery;
+    if (!isCurrentAccount()) return;
+  }
+  const costResult = isAdmin ? await supabaseClient.from("product_costs").select("product_id,unit_cost") : null;
   if (!isCurrentAccount()) return;
-  const failure = productResult.error || categoryResult.error || reviewResult.error || couponResult.error || promotionResult.error || costResult?.error || inventoryResult?.error;
+  const failure = productResult.error || categoryResult.error || reviewResult.error || couponResult.error
+    || variantResult.error || inventoryResult.error || promotionResult.error || costResult?.error;
   if (failure) {
-    backendError = failure.message;
+    const missingStockSchema = [variantResult.error, inventoryResult.error].some((error) => error?.code === "42703");
+    backendError = missingStockSchema
+      ? "The Supabase database is missing the latest stock columns. Run the updated supabase-setup.sql, then refresh."
+      : failure.message;
+    productInventorySchemaReady = false;
     console.error("Could not load Sova catalog from Supabase.", failure);
     if (isAdminRoute) render();
     return;
   }
   backendError = "";
+  productInventorySchemaReady = true;
   const productCosts = new Map((costResult?.data || []).map((row) => [row.product_id, Number(row.unit_cost)]));
-  const inventoryCounts = new Map((inventoryResult?.data || []).map((row) => [row.product_id, Number(row.quantity)]));
+  const inventoryCounts = new Map((inventoryResult.data || []).map((row) => [row.product_id, {
+    quantity: Number(row.quantity || 0), available_quantity: Number(row.available_quantity ?? row.quantity ?? 0)
+  }]));
+  const productVariants = new Map();
+  variantResult.data.forEach((row) => {
+    if (!productVariants.has(row.product_id)) productVariants.set(row.product_id, []);
+    productVariants.get(row.product_id).push({
+      id: row.id, size: row.size || "", colour: row.colour || "",
+      attributes: row.attributes || {}, price_adjustment: Number(row.price_adjustment || 0),
+      quantity: row.quantity === null ? null : Number(row.quantity),
+      available_quantity: row.available_quantity === null
+        ? inventoryCounts.get(row.product_id)?.available_quantity || 0
+        : Number(row.available_quantity),
+      active: Boolean(row.active)
+    });
+  });
   products = productResult.data.map((row) => ({
     id: row.id, title: row.title, category: row.category, price: Number(row.price),
     original: Number(row.original), cost_price: productCosts.has(row.id) ? productCosts.get(row.id) : null,
     image: row.image, images: row.images || [row.image], video_urls: row.video_urls || [], sku: row.sku || "", status: row.status || (row.active ? "published" : "draft"),
-    stock_quantity: inventoryCounts.get(row.id) || 0, tax_rate: Number(row.tax_rate || 0),
+    stock_quantity: inventoryCounts.get(row.id)?.quantity || 0,
+    stock_available: inventoryCounts.get(row.id)?.available_quantity || 0,
+    inventory_quantity: inventoryCounts.get(row.id)?.quantity || 0,
+    variants: productVariants.get(row.id) || [], tax_rate: Number(row.tax_rate || 0),
     admin_rating: row.admin_rating === null || row.admin_rating === undefined ? null : Number(row.admin_rating),
     brand: row.brand || "", tag: row.tag || "A Sova find", description: row.description || "", features: row.features || [], specs: row.specs || {}
   }));
-  categories = categoryResult.data.map((row) => row.name);
+  categories = [...new Set([...categoryResult.data.map((row) => row.name), ...Object.keys(apparelSizes)])];
   categoryImages = Object.fromEntries(categoryResult.data.map((row) => [row.name, row.image_url || ""]));
   coupons = couponResult.data.filter((row) => !row.allowed_email).map((row) => ({
     code: row.code,
@@ -970,11 +1310,47 @@ async function refreshCloudCatalog() {
     toast("Unavailable items were removed from your bag. Add them again from the current collection.");
   }
   promotions = promotionResult.data;
-  reviews = reviewResult.data.map((row) => ({
-    id: row.id, productId: row.product_id, name: row.reviewer_name, text: row.body,
+  const reviewMediaPaths = [...new Set(reviewResult.data.flatMap((row) => Array.isArray(row.media_urls) ? row.media_urls : []))];
+  const signedReviewMedia = new Map();
+  if (reviewMediaPaths.length) {
+    try {
+      const { data: signedFiles, error: signedFilesError } = await supabaseClient.storage
+        .from("review-media").createSignedUrls(reviewMediaPaths, 3600);
+      if (signedFilesError) {
+        console.error("Could not load customer review media.", signedFilesError);
+      } else {
+        (signedFiles || []).forEach((file) => {
+          if (file.path && file.signedUrl) signedReviewMedia.set(file.path, file.signedUrl);
+        });
+      }
+    } catch (error) {
+      console.error("Could not load customer review media.", error);
+    }
+  }
+  const mapReview = (row) => ({
+    id: row.id,
+    productId: row.product_id,
+    orderItemId: row.order_item_id || "",
+    name: row.reviewer_name,
+    text: row.body,
     productTitle: products.find((product) => product.id === row.product_id)?.title || row.product_id,
-    rating: row.rating, photo: row.photo_url || "", approved: row.approved
-  }));
+    rating: row.rating,
+    photo: row.photo_url || "",
+    media: [
+      ...(Array.isArray(row.media_urls) ? row.media_urls.map((path) => ({
+        path,
+        url: signedReviewMedia.get(path) || "",
+        type: /\.(mp4|webm|mov)$/i.test(path) ? "video" : "image"
+      })).filter((item) => item.url) : []),
+      ...(row.photo_url ? [{ url: row.photo_url, type: "image" }] : [])
+    ],
+    approved: Boolean(row.approved),
+    createdAt: row.created_at
+  });
+  reviews = reviewResult.data.filter((row) => isAdmin || row.approved).map(mapReview);
+  myProductReviews = isAdmin ? [] : reviewResult.data
+    .filter((row) => !row.approved && row.user_id === user?.id)
+    .map(mapReview);
   if (user) {
     const { data: profileRow, error: profileError } = await supabaseClient.from("user_profiles").select("*").eq("id", user.id).maybeSingle();
     if (!isCurrentAccount()) return;
@@ -1058,8 +1434,11 @@ async function refreshCloudCatalog() {
       const line = {
         id: row.product_id,
         product_id: row.product_id,
+        order_item_id: row.id,
+        order_id: row.order_id,
         title: row.product_title,
         sku: row.sku,
+        variant_snapshot: row.variant_snapshot || {},
         quantity: Number(row.quantity),
         original_unit_price: Number(row.original_unit_price),
         selling_unit_price: Number(row.selling_unit_price),
@@ -1077,7 +1456,11 @@ async function refreshCloudCatalog() {
       id: row.id,
       user_id: row.user_id,
       name: row.address_snapshot?.receiver_name || user.name,
-      item: (structuredItemsByOrder.get(row.id) || row.items || []).map((item) => `${item.title || item.product_title || item.product_id}${Number(item.quantity || item.qty || 1) > 1 ? ` × ${Number(item.quantity || item.qty)}` : ""}`).join(", "),
+      item: (structuredItemsByOrder.get(row.id) || row.items || []).map((item) => {
+        const variantLabel = orderVariantLabel(item);
+        const quantity = Number(item.quantity || item.qty || 1);
+        return `${item.title || item.product_title || item.product_id}${variantLabel ? ` · ${variantLabel}` : ""}${quantity > 1 ? ` × ${quantity}` : ""}`;
+      }).join(", "),
       items: structuredItemsByOrder.get(row.id) || (Array.isArray(row.items) ? row.items : []),
       amount: Number(row.total),
       status: row.status,
@@ -1161,8 +1544,11 @@ async function loadAuthProviderStatus() {
 }
 function cartModal() {
   const lines = cart.map((line) => {
-    const p = products.find((item) => item.id === line.id);
-    return p ? `<div class="cart-line"><img src="${esc(p.image)}" alt=""><span><b>${esc(p.title)}</b><small>${cash(p.price)} · Qty ${line.qty}</small><button class="underlink" data-action="remove-cart" data-id="${esc(p.id)}">Remove</button></span><strong>${cash(p.price * line.qty)}</strong></div>` : "";
+    const item = cartProduct(line);
+    if (!item) return "";
+    const { product, variant } = item;
+    const price = productUnitPrice(product, variant);
+    return `<div class="cart-line"><img src="${esc(variantImageUrls(variant, product)[0] || product.image)}" alt=""><span><b>${esc(product.title)}</b><small>${cash(price)}${variant?.colour || variant?.size ? ` · ${esc([variant.colour, variant.size].filter(Boolean).join(" · "))}` : ""} · Qty ${line.qty}</small><button class="underlink" data-action="remove-cart" data-id="${esc(product.id)}" data-variant-id="${esc(line.variant_id || "")}">Remove</button></span><strong>${cash(price * line.qty)}</strong></div>`;
   }).join("");
   const coupon = selectedCoupon();
   const belowCouponMinimum = coupon && cartSubtotal() < Number(coupon.minimum_purchase || 0);
@@ -1176,7 +1562,10 @@ function couponPickerModal(origin) {
 }
 function couponAdminModal(coupon = null) {
   const editing = Boolean(coupon);
-  openWideModal(`<div class="modal-top"><span class="eyebrow">SOVA COUPONS</span><button class="modal-x" data-action="close">×</button></div><h2>${editing ? "Edit coupon." : "Create a coupon."}</h2><form id="admin-coupon-form" data-original-code="${editing ? esc(coupon.code) : ""}"><label>Coupon name<input name="name" maxlength="80" value="${editing ? esc(coupon.name || "") : ""}" placeholder="Diwali coupon" required></label><div class="form-grid"><label>Coupon code<input name="code" maxlength="32" pattern="[A-Za-z0-9_-]+" value="${editing ? esc(coupon.code) : ""}" placeholder="DIWALI20" required></label><label>Discount (%)<input name="discount_percent" type="number" min="1" max="100" step="1" value="${editing ? Number(coupon.discount_percent) : ""}" required></label><label>Minimum purchase (₹)<input name="minimum_purchase" type="number" min="0" step="0.01" value="${editing ? Number(coupon.minimum_purchase || 0) : 0}" required></label></div><label>Reason / offer description<textarea name="description" rows="3" maxlength="300" placeholder="A festive thank-you for your order" required>${editing ? esc(coupon.description || "") : ""}</textarea></label><label class="inline-check"><input name="active" type="checkbox"${!editing || coupon.active ? " checked" : ""}> Make this coupon available to customers</label><button class="button button-dark full-button">${editing ? "Save coupon" : "Create coupon"}</button></form>`);
+  const expiryDate = editing && coupon.expires_at
+    ? new Date(coupon.expires_at).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
+    : "";
+  openWideModal(`<div class="modal-top"><span class="eyebrow">SOVA COUPONS</span><button class="modal-x" data-action="close">×</button></div><h2>${editing ? "Edit coupon." : "Create a coupon."}</h2><form id="admin-coupon-form" data-original-code="${editing ? esc(coupon.code) : ""}"><label>Coupon name<input name="name" maxlength="80" value="${editing ? esc(coupon.name || "") : ""}" placeholder="Diwali coupon" required></label><div class="form-grid"><label>Coupon code<input name="code" maxlength="32" pattern="[A-Za-z0-9_-]+" value="${editing ? esc(coupon.code) : ""}" placeholder="DIWALI20" required></label><label>Discount (%)<input name="discount_percent" type="number" min="1" max="100" step="1" value="${editing ? Number(coupon.discount_percent) : ""}" required></label><label>Minimum purchase (₹)<input name="minimum_purchase" type="number" min="0" step="0.01" value="${editing ? Number(coupon.minimum_purchase || 0) : 0}" required></label></div><fieldset class="coupon-expiry-field"><legend>Coupon expiry</legend><label>Expiry date (India time)<input name="expiry_date" type="date" value="${expiryDate}"></label><small>Select the final valid date. The coupon expires at midnight after that date in India. Leave blank for no expiry.</small></fieldset><label>Reason / offer description<textarea name="description" rows="3" maxlength="300" placeholder="A festive thank-you for your order" required>${editing ? esc(coupon.description || "") : ""}</textarea></label><label class="inline-check"><input name="active" type="checkbox"${!editing || coupon.active ? " checked" : ""}> Make this coupon available to customers</label><button class="button button-dark full-button">${editing ? "Save coupon" : "Create coupon"}</button></form>`);
 }
 async function applyCouponCode(rawCode, origin = "cart-modal") {
   const code = String(rawCode || "").trim().toUpperCase();
@@ -1216,8 +1605,21 @@ async function applyCouponCode(rawCode, origin = "cart-modal") {
   }
   toast(`${coupon.name || coupon.code} applied — ${Number(coupon.discount_percent)}% off.`);
 }
-function checkoutModal() {
-  if (!user) { closeModal(); loginModal(); toast("Sign in to continue to checkout. Your bag is saved here."); return; }
+function checkoutModal(lines = cart, mode = "cart") {
+  if (lines.some((line) => !cartProduct(line))) {
+    toast("Your bag includes an item or variant that is no longer available. Remove it before checkout.");
+    return;
+  }
+  if (!user) {
+    closeModal();
+    pendingCheckout = { lines: lines.map((line) => ({ ...line })), mode };
+    loginModal();
+    toast("Sign in to continue to checkout. Your bag is saved here.");
+    return;
+  }
+  checkoutLines = lines.map((line) => ({ ...line }));
+  checkoutMode = mode;
+  pendingCheckout = null;
   const defaultAddress = savedAddresses.find((address) => address.is_default) || savedAddresses[0];
   const hasSavedAddresses = savedAddresses.length > 0;
   const savedAddressCards = savedAddresses.map((address) => `<label class="checkout-address-card"><input type="radio" name="savedAddress" value="${esc(address.id)}"${String(defaultAddress?.id) === String(address.id) ? " checked" : ""} required><span class="checkout-address-copy"><span class="checkout-address-heading"><strong>${esc(address.receiver_name)}</strong><span class="checkout-address-tags"><span class="checkout-address-type">${esc(address.address_type || "Home")}</span>${address.is_default ? `<span class="checkout-address-default">Default</span>` : ""}</span></span><span>${esc(profileAddressText(address))}</span><span class="checkout-address-phone"><i class="fa-solid fa-phone" aria-hidden="true"></i> ${esc(address.phone)}${address.alternate_phone ? ` · Alternate: ${esc(address.alternate_phone)}` : ""}</span></span></label>`).join("");
@@ -1291,7 +1693,20 @@ function setCheckoutAddressMode(showNewAddress) {
 }
 function paymentModal(address) {
   pendingCheckoutAddress = address;
-  openModal(`<div class="modal-top"><span class="eyebrow">ONE LAST LITTLE THING</span><button class="modal-x" data-action="close">×</button></div><h2>Choose how to pay.</h2><p>Delivering to ${esc(address.receiver)} · ${esc(address.city)}, ${esc(address.state)} ${esc(address.pin)}</p><form id="payment-form">${supabaseClient ? `<div class="payment-choice"><i class="fa-solid fa-lock"></i> Secure UPI, card and other payments via Razorpay</div><div class="cart-total"><span>Items total before final shipping and tax</span><b>${cash(cartTotal())}</b></div><button type="submit" class="button button-dark full-button">Continue to Razorpay Checkout ↗</button><small class="fine-print">Final amount is calculated securely at checkout.</small>` : `<label class="payment-choice"><input type="radio" name="method" value="UPI" checked> UPI <small>GPay, PhonePe, Paytm</small></label><label class="payment-choice"><input type="radio" name="method" value="Card"> Credit / debit card</label><label class="payment-choice"><input type="radio" name="method" value="COD"> Cash on delivery</label><div class="cart-total"><span>Order total</span><b>${cash(cartTotal())}</b></div><button class="button button-dark full-button">Place demo order ↗</button><small class="fine-print">Preview only; no payment will be taken.</small>`}</form>`);
+  const paymentChoices = supabaseClient
+    ? `<fieldset class="payment-provider-list"><legend>Choose a secure payment provider</legend><label class="payment-choice"><input type="radio" name="provider" value="razorpay" checked> Razorpay <small>UPI, cards, netbanking</small></label><label class="payment-choice"><input type="radio" name="provider" value="phonepe"> PhonePe <small>UPI and other enabled methods</small></label><label class="payment-choice"><input type="radio" name="provider" value="paytm"> Paytm <small>UPI and other enabled methods</small></label></fieldset><div class="cart-total"><span>Items total before final shipping and tax</span><b>${cash(cartTotal())}</b></div><small class="fine-print">Payment is confirmed by the selected provider before your order is placed.</small>`
+    : `<label class="payment-choice"><input type="radio" name="method" value="UPI" checked> UPI <small>GPay, PhonePe, Paytm</small></label><label class="payment-choice"><input type="radio" name="method" value="Card"> Credit / debit card</label><div class="cart-total"><span>Order total</span><b>${cash(cartTotal())}</b></div><small class="fine-print">Preview only; no payment will be taken.</small>`;
+  openModal(`<div class="modal-top"><span class="eyebrow">ONE LAST LITTLE THING</span><button class="modal-x" data-action="close">×</button></div><h2>Choose how to pay.</h2><p>Delivering to ${esc(address.receiver)} · ${esc(address.city)}, ${esc(address.state)} ${esc(address.pin)}</p><form id="payment-form">${paymentChoices}<button type="submit" class="button button-dark full-button">${supabaseClient ? "Continue to payment ↗" : "Place demo order ↗"}</button></form>`);
+}
+function finishCheckout() {
+  if (checkoutMode !== "buy-now") {
+    cart = [];
+    appliedCoupon = "";
+    persist(keys.cart, cart);
+  }
+  checkoutLines = null;
+  checkoutMode = null;
+  pendingCheckout = null;
 }
 async function startRazorpayQrPayment(button) {
   if (!supabaseClient || !pendingCheckoutAddress?.id) {
@@ -1328,7 +1743,7 @@ async function startRazorpayQrPayment(button) {
       action: "create-upi-qr",
       addressId: pendingCheckoutAddress.id,
       couponCode: appliedCoupon || null,
-      lines: cart.map((line) => ({ product_id: line.id, quantity: line.qty }))
+      lines: (checkoutLines || cart).map((line) => ({ product_id: line.id, quantity: line.qty, variant_id: line.variant_id || null }))
     });
     if (creationId !== qrCreationId) {
       await invoke({ action: "cancel-upi-qr", orderId: qr.orderId });
@@ -1353,9 +1768,7 @@ async function startRazorpayQrPayment(button) {
         if (qrPaymentPollTimer) clearInterval(qrPaymentPollTimer);
         qrPaymentPollTimer = null;
         activeQrPayment = null;
-        cart = [];
-        appliedCoupon = "";
-        persist(keys.cart, cart);
+        finishCheckout();
         closeModal();
         await refreshCloudCatalog();
         toast(`Payment received. Order ${qr.orderId} is confirmed.`);
@@ -1377,9 +1790,7 @@ async function startRazorpayQrPayment(button) {
         const result = await activePayment.invoke({ action: "expire-upi-qr", orderId: activePayment.orderId });
         if (activeQrPayment === activePayment) activeQrPayment = null;
         if (result.paid) {
-          cart = [];
-          appliedCoupon = "";
-          persist(keys.cart, cart);
+          finishCheckout();
           closeModal();
           await refreshCloudCatalog();
           toast(`Payment received. Order ${activePayment.orderId} is confirmed.`);
@@ -1447,7 +1858,7 @@ async function startRazorpayCheckout(button) {
       action: "create-order",
       addressId: pendingCheckoutAddress.id,
       couponCode: appliedCoupon || null,
-      lines: cart.map((line) => ({ product_id: line.id, quantity: line.qty }))
+      lines: (checkoutLines || cart).map((line) => ({ product_id: line.id, quantity: line.qty, variant_id: line.variant_id || null }))
     });
     if (!window.Razorpay) {
       await new Promise((resolve, reject) => {
@@ -1478,9 +1889,7 @@ async function startRazorpayCheckout(button) {
             providerPaymentId: paymentResult.razorpay_payment_id,
             signature: paymentResult.razorpay_signature
           });
-          cart = [];
-          appliedCoupon = "";
-          persist(keys.cart, cart);
+          finishCheckout();
           closeModal();
           await refreshCloudCatalog();
           toast(`Payment received. Order ${order.orderId} is confirmed.`);
@@ -1507,9 +1916,161 @@ async function startRazorpayCheckout(button) {
     button.textContent = originalText;
   }
 }
+async function startExternalUpiCheckout(button, provider) {
+  if (!supabaseClient || !authSession?.access_token || !pendingCheckoutAddress?.id) {
+    toast("Sign in and select a delivery address before paying.");
+    return;
+  }
+  const config = window.SOVA_SUPABASE_CONFIG;
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.textContent = `Connecting to ${provider === "phonepe" ? "PhonePe" : "Paytm"}…`;
+  try {
+    const response = await fetch(`${config.url}/functions/v1/upi-checkout`, {
+      method: "POST",
+      headers: {
+        apikey: config.anonKey,
+        Authorization: `Bearer ${authSession.access_token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        action: "create-order",
+        provider,
+        addressId: pendingCheckoutAddress.id,
+        couponCode: appliedCoupon || null,
+        lines: (checkoutLines || cart).map((line) => ({
+          product_id: line.id,
+          quantity: line.qty,
+          variant_id: line.variant_id || null
+        }))
+      })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `${provider} checkout could not be started.`);
+    if (provider === "phonepe") {
+      const redirectUrl = new URL(result.redirectUrl);
+      if (redirectUrl.protocol !== "https:") throw new Error("PhonePe returned an invalid checkout URL.");
+      window.location.assign(redirectUrl.toString());
+      return;
+    }
+    const checkoutUrl = new URL(result.checkoutUrl);
+    if (checkoutUrl.protocol !== "https:" || !/(\.|^)paytm\.in$/i.test(checkoutUrl.hostname)
+      || !result.mid || !result.orderId || !result.txnToken) {
+      throw new Error("Paytm returned invalid checkout details.");
+    }
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = checkoutUrl.toString();
+    for (const [name, value] of Object.entries({
+      mid: result.mid,
+      orderId: result.orderId,
+      txnToken: result.txnToken
+    })) {
+      const field = document.createElement("input");
+      field.type = "hidden";
+      field.name = name;
+      field.value = String(value);
+      form.append(field);
+    }
+    document.body.append(form);
+    form.submit();
+  } catch (error) {
+    console.error(`Could not start ${provider} UPI checkout.`, error);
+    toast(error.message || `${provider} checkout could not be started.`);
+    button.disabled = false;
+    button.textContent = originalText;
+  }
+}
+const apparelSizes = {
+  Pants: ["28 in", "30 in", "32 in", "34 in", "36 in", "38 in", "40 in", "42 in", "44 in", "46 in"],
+  Shirts: ["XS (India/UK 34)", "S (India/UK 36)", "M (India/UK 38)", "L (India/UK 40)", "XL (India/UK 42)", "XXL (India/UK 44)", "XXXL (India/UK 46)"],
+  Jackets: ["XS (India/UK 34)", "S (India/UK 36)", "M (India/UK 38)", "L (India/UK 40)", "XL (India/UK 42)", "XXL (India/UK 44)", "XXXL (India/UK 46)"],
+  Topwear: ["XS (India/UK 34)", "S (India/UK 36)", "M (India/UK 38)", "L (India/UK 40)", "XL (India/UK 42)", "XXL (India/UK 44)", "XXXL (India/UK 46)"]
+};
+function sizeOptionsMarkup(category, variants = [], selected = [], basePrice = 0) {
+  const sizes = apparelSizes[category] || [];
+  if (!sizes.length) return "";
+  const hasLegacyStock = variants.some((variant) => variant.size && variant.quantity === null);
+  return `<fieldset class="product-size-options"><legend>Apparel sizes and stock</legend><p class="fine-print">Select each size you sell, then set its stock. Enable colour variants within a size to manage stock and sale price for every size-and-colour combination.${hasLegacyStock ? " This item has legacy product-level stock; allocate the stock across its sizes and colours before saving." : ""}</p><div class="size-stock-list">${sizes.map((size) => {
+    const sizeVariants = variants.filter((variant) => variant.size === size);
+    const colourVariants = sizeVariants.filter((variant) => variant.colour);
+    const selectedSize = sizeVariants.length > 0 || selected.includes(size);
+    const sizeQuantity = sizeVariants.filter((variant) => !variant.colour).reduce((total, variant) => total + Number(variant.quantity || 0), 0);
+    const groups = colourVariants.map((variant) => ({
+      colour: variant.colour,
+      price: productUnitPrice({ price: basePrice }, variant),
+      image_urls: variant.attributes?.image_urls?.length
+        ? variant.attributes.image_urls
+        : variant.attributes?.image_url ? [variant.attributes.image_url] : [],
+      video_url: variant.attributes?.video_url || "",
+      quantity: Number(variant.quantity || 0)
+    }));
+    const colorEnabled = colourVariants.length > 0;
+    return `<fieldset class="size-stock-editor" data-size="${esc(size)}"><label class="inline-check size-select-label"><input type="checkbox" name="size_selected" value="${esc(size)}" class="size-selected"${selectedSize ? " checked" : ""}><span>${esc(size)}</span></label><div class="size-stock-controls"${selectedSize ? "" : " hidden"}><label>Stock for ${esc(size)}<input class="size-stock-input" type="number" min="0" step="1" value="${sizeQuantity}"${selectedSize && !colorEnabled ? "" : " disabled"}></label><label class="inline-check size-color-toggle"><input type="checkbox" class="size-has-colours"${colorEnabled ? " checked" : ""}> Add colour variants for ${esc(size)}</label><div class="size-color-fields"${colorEnabled ? "" : " hidden"}><div class="size-color-list">${(colorEnabled ? groups : [{}]).map((group, groupIndex) => variantEditorMarkup(group, groupIndex)).join("")}</div><button type="button" class="button button-outline" data-action="add-size-color-variant">＋ Add colour variant</button></div></div></fieldset>`;
+  }).join("")}</div></fieldset>`;
+}
+function variantEditorMarkup(group = {}, index = 0) {
+  const imageUrls = group.image_urls?.length ? group.image_urls : [group.image_url].filter(Boolean);
+  return `<fieldset class="variant-editor" data-index="${index}"><legend>Variant ${index + 1}</legend><label>Colour name<input class="variant-colour-input" value="${esc(group.colour || "")}" maxlength="40" placeholder="e.g. Red"></label><label>Sale price (₹)<input class="variant-price-input" type="number" min="1" step="0.01" value="${group.price !== undefined ? Number(group.price) : ""}" required></label><label>Stock quantity<input class="variant-quantity-input" type="number" min="0" step="1" value="${Number(group.quantity || 0)}" required></label><label>Image URLs (one per line)<textarea class="variant-image-input" rows="2" placeholder="https://…">${esc(imageUrls.join("\n"))}</textarea></label><label>Upload colour images<input class="variant-image-file" type="file" accept="image/jpeg,image/png,image/webp" multiple></label><label>Video URL (optional)<input class="variant-video-input" type="url" value="${esc(group.video_url || "")}" placeholder="https://…"></label><label>Upload colour video (optional)<input class="variant-video-file" type="file" accept="video/mp4,video/webm,video/quicktime"></label><button type="button" class="underlink remove-link" data-action="remove-color-variant">Remove variant</button></fieldset>`;
+}
+function productVariantLabel(variant, index) {
+  const attributes = [variant.colour, variant.size].filter(Boolean);
+  return attributes.length ? attributes.join(" · ") : variant.sku || `Variant ${index + 1}`;
+}
+function productVariantRemovalModal(product) {
+  const variants = product.variants || [];
+  openWideModal(`<div class="modal-top"><span class="eyebrow">PRODUCT VARIANTS</span><button class="modal-x" data-action="close" aria-label="Close">×</button></div><h2>Choose what to remove.</h2><p>Select the variants to permanently remove from <b>${esc(product.title)}</b>. Select every variant to remove the entire product.</p><fieldset class="variant-delete-list"><legend>${variants.length} ${variants.length === 1 ? "variant" : "variants"}</legend>${variants.map((variant, index) => `<label class="variant-delete-option"><input class="variant-delete-checkbox" type="checkbox" value="${esc(variant.id)}"><span>${esc(productVariantLabel(variant, index))}</span>${variant.active === false ? `<small>Inactive</small>` : ""}</label>`).join("")}</fieldset><p class="fine-print">You’ll review the exact names again before anything is deleted.</p><div class="variant-delete-actions"><button type="button" class="button button-outline" data-action="close">Cancel</button><button type="button" class="button button-dark" data-action="delete-selected-variants" data-id="${esc(product.id)}" disabled>Delete selected</button></div>`);
+}
 function productModal(product) {
   const editing = Boolean(product);
-  openWideModal(`<div class="modal-top"><span class="eyebrow">${editing ? "EDIT YOUR FIND" : "ADD A NEW FIND"}</span><button class="modal-x" data-action="close">×</button></div><h2>${editing ? "A little refresh." : "Something lovely."}</h2><form id="product-form" data-id="${editing ? esc(product.id) : ""}"><label>Product name<input name="title" value="${editing ? esc(product.title) : ""}" required></label><div class="form-grid"><label>Brand / maker<input name="brand" value="${editing ? esc(product.brand || "") : ""}" placeholder="Use only labels you are authorized to sell"></label><label>Category<select name="category">${categories.map((c) => `<option${editing && product.category === c ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></label><label>SKU<input name="sku" value="${editing ? esc(product.sku || "") : ""}"></label><label>Sale price (₹)<input name="price" type="number" min="1" step="0.01" value="${editing ? product.price : ""}" required></label><label>Original price / MRP (₹)<input name="original" type="number" min="1" step="0.01" value="${editing ? product.original : ""}" required></label><label>Cost price (admin only, ₹)<input name="costPrice" type="number" min="0" step="0.01" value="${editing && product.cost_price !== null && product.cost_price !== undefined ? product.cost_price : ""}"></label><label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" value="${editing ? Number(product.tax_rate || 0) : 0}" required></label><label>Admin rating (optional, 4.5–5)<input name="adminRating" type="number" min="4.5" max="5" step="0.1" value="${editing && product.admin_rating !== null && product.admin_rating !== undefined ? product.admin_rating : ""}"></label><label>Stock quantity<input name="stock" type="number" min="0" step="1" value="${editing ? Number(product.stock_quantity || 0) : 0}" required></label><label>Product status<select name="status"><option value="draft"${editing && product.status === "draft" ? " selected" : ""}>Draft</option><option value="published"${!editing || product.status !== "draft" ? " selected" : ""}>Published</option></select></label><label>Label<input name="tag" value="${editing ? esc(product.tag) : ""}" placeholder="Just for you"></label></div><label>Short description<textarea name="description" rows="2">${editing ? esc(product.description || "") : ""}</textarea></label><label>Features (one per line)<textarea name="features" rows="3">${editing && product.features ? esc(product.features.join("\n")) : ""}</textarea></label><label>Specifications (one “name: value” per line)<textarea name="specs" rows="3">${editing && product.specs ? esc(Object.entries(product.specs).map(([key, value]) => `${key}: ${value}`).join("\n")) : ""}</textarea></label><label>Product image URL<input name="image" type="url" value="${editing ? esc(product.image) : ""}" placeholder="https://…"></label><label>Or upload product photos (Supabase connection required)<input name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label><div class="product-video-fields"><span class="eyebrow">ADD PRODUCT VIDEO (OPTIONAL)</span><label>Product video URL(s), one per line<textarea name="videoUrls" rows="2" placeholder="https://…">${editing && product.video_urls ? esc(product.video_urls.join("\n")) : ""}</textarea></label><label>Or upload videos (MP4, WebM or MOV; up to 50 MB each)<input name="videos" type="file" accept="video/mp4,video/webm,video/quicktime" multiple></label></div><label>Additional image URLs, comma-separated<textarea name="images" rows="2" placeholder="https://…">${editing && product.images ? esc(product.images.slice(1).join(", ")) : ""}</textarea></label><button class="button button-dark full-button">${editing ? "Save changes" : "Add to collection"} ↗</button></form>`);
+  const oldVariants = (product?.variants || []).filter((variant) => variant.active !== false);
+  const sizeVariants = oldVariants.filter((variant) => variant.size);
+  const selectedSizes = [...new Set(sizeVariants.map((variant) => variant.size))];
+  const category = product?.category || categories[0] || "";
+  const groups = [...new Map(oldVariants.filter((variant) => variant.colour && !variant.size)
+    .map((variant) => [variant.colour.toLowerCase(), {
+      colour: variant.colour,
+      price: productUnitPrice(product, variant),
+      image_urls: variant.attributes?.image_urls?.length
+        ? variant.attributes.image_urls
+        : variant.attributes?.image_url ? [variant.attributes.image_url] : [],
+      video_url: variant.attributes?.video_url || "",
+      quantity: Number(variant.quantity || 0)
+    }])).values()];
+  const hasLegacyColourStock = oldVariants.some((variant) => variant.colour && !variant.size && variant.quantity === null);
+  const colorEnabled = groups.length > 0 && !apparelSizes[category];
+  const initialGroups = colorEnabled ? groups : [{}];
+  const isApparel = Boolean(apparelSizes[category]);
+  openWideModal(`<div class="modal-top"><span class="eyebrow">${editing ? "EDIT YOUR FIND" : "ADD A NEW FIND"}</span><button class="modal-x" data-action="close">×</button></div><h2>${editing ? "A little refresh." : "Something lovely."}</h2><form id="product-form" data-id="${editing ? esc(product.id) : ""}"><label>Product name<input name="title" value="${editing ? esc(product.title) : ""}" required></label><div class="form-grid"><label>Brand / maker<input name="brand" value="${editing ? esc(product.brand || "") : ""}" placeholder="Use only labels you are authorized to sell"></label><label>Category<select class="product-category-select" name="category">${categories.map((c) => `<option${category === c ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></label><label>SKU<input name="sku" value="${editing ? esc(product.sku || "") : ""}"></label><label>Sale price (₹)<input name="price" type="number" min="1" step="0.01" value="${editing ? product.price : ""}" required></label><label>Original price / MRP (₹)<input name="original" type="number" min="1" step="0.01" value="${editing ? product.original : ""}" required></label><label>Cost price (admin only, ₹)<input name="costPrice" type="number" min="0" step="0.01" value="${editing && product.cost_price !== null && product.cost_price !== undefined ? product.cost_price : ""}"></label><label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" value="${editing ? Number(product.tax_rate || 0) : 0}" required></label><label>Admin rating (optional, 4.5–5)<input name="adminRating" type="number" min="4.5" max="5" step="0.1" value="${editing && product.admin_rating !== null && product.admin_rating !== undefined ? product.admin_rating : ""}"></label><label id="product-base-stock"${isApparel || colorEnabled ? " hidden" : ""}>Stock quantity<input name="stock" type="number" min="0" step="1" value="${editing ? Number(product.inventory_quantity ?? product.stock_quantity ?? 0) : 0}" required></label><label>Product status<select name="status"><option value="draft"${editing && product.status === "draft" ? " selected" : ""}>Draft</option><option value="published"${!editing || product.status !== "draft" ? " selected" : ""}>Published</option></select></label><label>Label<input name="tag" value="${editing ? esc(product.tag) : ""}" placeholder="Just for you"></label></div><div id="product-size-options"${isApparel ? "" : " hidden"}>${sizeOptionsMarkup(category, sizeVariants, selectedSizes, Number(product?.price || 0))}</div><section id="product-global-variant-section"${isApparel ? " hidden" : ""}><label class="inline-check product-variant-toggle"><input id="product-color-variants" name="colorVariants" type="checkbox"${colorEnabled ? " checked" : ""}> This item has colour variants</label><section id="product-variant-fields"${colorEnabled ? "" : " hidden"}><div id="product-variant-list">${initialGroups.map((group, index) => variantEditorMarkup(group, index)).join("")}</div><button type="button" class="button button-outline" data-action="add-color-variant">＋ Add variant</button><p class="fine-print">Each colour appears as its own product card and can be selected on the product page.${hasLegacyColourStock ? " This item has legacy product-level stock; enter the quantity for every colour before saving." : ""}</p></section></section><label>Short description<textarea name="description" rows="2">${editing ? esc(product.description || "") : ""}</textarea></label><label>Features (one per line)<textarea name="features" rows="3">${editing && product.features ? esc(product.features.join("\n")) : ""}</textarea></label><label>Specifications (one “name: value” per line)<textarea name="specs" rows="3">${editing && product.specs ? esc(Object.entries(product.specs).map(([key, value]) => `${key}: ${value}`).join("\n")) : ""}</textarea></label><label>Product image URL<input name="image" type="url" value="${editing ? esc(product.image) : ""}" placeholder="https://…"></label><label>Or upload product photos (Supabase connection required)<input name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label><div class="product-video-fields"><span class="eyebrow">ADD PRODUCT VIDEO (OPTIONAL)</span><label>Product video URL(s), one per line<textarea name="videoUrls" rows="2" placeholder="https://…">${editing && product.video_urls ? esc(product.video_urls.join("\n")) : ""}</textarea></label><label>Or upload videos (MP4, WebM or MOV; up to 50 MB each)<input name="videos" type="file" accept="video/mp4,video/webm,video/quicktime" multiple></label></div><label>Additional image URLs, comma-separated<textarea name="images" rows="2" placeholder="https://…">${editing && product.images ? esc(product.images.slice(1).join(", ")) : ""}</textarea></label><button class="button button-dark full-button">${editing ? "Save changes" : "Add to collection"} ↗</button></form>`);
+  syncProductVariantFields();
+  const photoInput = document.querySelector('#product-form input[name="photos"]');
+  if (photoInput) {
+    const hint = document.createElement("small");
+    hint.className = "fine-print";
+    hint.textContent = "Select multiple JPG, PNG, or WebP photos at once (up to 8 MB each); they upload together.";
+    photoInput.closest("label")?.append(hint);
+  }
+}
+function syncProductVariantFields() {
+  const form = document.getElementById("product-form");
+  const globalToggle = form?.querySelector("#product-color-variants");
+  const globalFields = form?.querySelector("#product-variant-fields");
+  if (globalFields) {
+    globalFields.hidden = !globalToggle?.checked;
+    globalFields.querySelectorAll("input").forEach((input) => { input.disabled = !globalToggle?.checked; });
+  }
+  form?.querySelectorAll(".size-stock-editor").forEach((editor) => {
+    const selected = Boolean(editor.querySelector(".size-selected")?.checked);
+    const colorToggle = editor.querySelector(".size-has-colours");
+    const controls = editor.querySelector(".size-stock-controls");
+    const colorFields = editor.querySelector(".size-color-fields");
+    if (controls) controls.hidden = !selected;
+    const quantity = editor.querySelector(".size-stock-input");
+    if (quantity) quantity.disabled = !selected || Boolean(colorToggle?.checked);
+    if (colorToggle) colorToggle.disabled = !selected;
+    if (colorFields) colorFields.hidden = !selected || !colorToggle?.checked;
+    colorFields?.querySelectorAll("input").forEach((input) => { input.disabled = !selected || !colorToggle?.checked; });
+  });
 }
 function productImageStoragePath(imageUrl, productId) {
   try {
@@ -1537,22 +2098,23 @@ function trackResult(query) {
   const trackingLink = /^https?:\/\//i.test(found.tracking_url || "") ? `<a class="button button-outline" href="${esc(found.tracking_url)}" target="_blank" rel="noopener noreferrer">Open ${esc(found.carrier || "carrier")} tracking ↗</a>` : "";
   return `<div class="tracking-card"><div><span class="eyebrow">${esc(found.id)}</span><h3>${esc(found.item)}</h3><p>For ${esc(found.name)} · ${esc(found.city)}</p></div><span class="status-pill">${esc(found.status)}</span></div><div class="tracking-facts"><p><b>Carrier</b><span>${esc(found.carrier || "Not assigned")}</span></p><p><b>Tracking number</b><span>${esc(found.tracking_number || "Not assigned")}</span></p><p><b>Dispatched</b><span>${esc(found.dispatched_at ? new Date(found.dispatched_at).toLocaleString("en-IN") : "Not dispatched")}</span></p><p><b>Estimated delivery</b><span>${esc(found.estimated_delivery || "Not available")}</span></p></div>${trackingLink}<small class="fine-print">Carrier status and delivery dates appear when updated by Sova or the carrier connection.</small>`;
 }
+async function edgeFunctionErrorMessage(error, fallback) {
+  let message = error?.message || fallback;
+  if (error?.context instanceof Response) {
+    try {
+      const responseBody = await error.context.clone().json();
+      if (responseBody?.error) message = responseBody.error;
+    } catch {
+      // Use the function error message when the response body is not JSON.
+    }
+  }
+  return message;
+}
 async function requestTrackCourierTracking(reference, courier = "") {
   const { data, error } = await supabaseClient.functions.invoke("trackcourier-tracking", {
     body: { tracking: reference, courier }
   });
-  if (error) {
-    let message = error.message || "TrackCourier tracking failed.";
-    if (error.context instanceof Response) {
-      try {
-        const responseBody = await error.context.clone().json();
-        if (responseBody?.error) message = responseBody.error;
-      } catch {
-        // Use the function error message when the response body is not JSON.
-      }
-    }
-    throw new Error(message);
-  }
+  if (error) throw new Error(await edgeFunctionErrorMessage(error, "TrackCourier tracking failed."));
   if (!data || typeof data !== "object") throw new Error("TrackCourier returned an invalid tracking response.");
   return data;
 }
@@ -1593,8 +2155,16 @@ document.addEventListener("pointercancel", () => { heroSwipeStart = null; });
 document.addEventListener("click", async (event) => {
   const productTrigger = event.target.closest('[data-action="product"]');
   if (productTrigger) {
+    if (currentPage !== "Product") productReturnPage = currentPage;
     selectedProductId = productTrigger.dataset.id;
+    if (productTrigger.dataset.variantId) selectedVariantIds[selectedProductId] = productTrigger.dataset.variantId;
     currentPage = "Product";
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  if (event.target.closest('[data-action="go-back"], .back-link')) {
+    currentPage = productReturnPage === "Product" ? "Home" : productReturnPage;
     render();
     window.scrollTo({ top: 0, behavior: "smooth" });
     return;
@@ -1603,7 +2173,9 @@ document.addEventListener("click", async (event) => {
   if (galleryTrigger) {
     const product = products.find((item) => item.id === galleryTrigger.dataset.id);
     if (!product) return;
-    const mediaCount = (product.images?.length || 1) + (product.video_urls?.length || 0);
+    const activeVariant = productVariant(product, selectedVariantIds[product.id]);
+    const variantVideos = [...new Set([activeVariant?.attributes?.video_url, ...(product.video_urls || [])].filter(Boolean))];
+    const mediaCount = variantImageUrls(activeVariant, product).length + variantVideos.length;
     const current = photoIndexes[product.id] || 0;
     photoIndexes[product.id] = galleryTrigger.dataset.action === "gallery-next" ? (current + 1) % mediaCount : (current - 1 + mediaCount) % mediaCount;
     render();
@@ -1619,10 +2191,31 @@ document.addEventListener("click", async (event) => {
     document.getElementById("product-reviews")?.scrollIntoView({ behavior: "smooth" });
     return;
   }
+  if (event.target.closest('[data-action="customer-feedback"]')) {
+    const productId = event.target.closest('[data-action="customer-feedback"]').dataset.id;
+    if (currentPage !== "Product") productReturnPage = currentPage;
+    selectedProductId = productId;
+    currentPage = "Product";
+    render();
+    setTimeout(() => document.getElementById("product-reviews")?.scrollIntoView({ behavior: "smooth" }), 0);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  if (event.target.closest('[data-action="rate-purchase"]')) {
+    const button = event.target.closest('[data-action="rate-purchase"]');
+    openReviewComposer(button.dataset.id, button.dataset.orderItemId);
+    return;
+  }
   if (event.target.closest('[data-action="write-review"]')) {
-    if (!user) { loginModal(); return; }
-    document.querySelector("#product-reviews .review-form")?.scrollIntoView({ behavior: "smooth", block: "center" });
-    document.querySelector("#product-reviews .review-form textarea")?.focus();
+    const button = event.target.closest('[data-action="write-review"]');
+    const productId = button.dataset.id;
+    const eligibleItem = eligibleReviewItems(productId).find((item) => !reviewForOrderItem(item.order_item_id));
+    if (!eligibleItem) {
+      if (!user) loginModal();
+      else toast("A paid, delivered purchase is required before you can review this item.");
+      return;
+    }
+    openReviewComposer(productId, eligibleItem.order_item_id);
     return;
   }
   if (event.target.closest('[data-action="copy-coupon"]')) {
@@ -1632,7 +2225,44 @@ document.addEventListener("click", async (event) => {
   }
   if (event.target.closest('[data-action="check-pin"]')) {
     const pin = document.getElementById("pin-check")?.value.trim() || "";
-    toast(/^\d{6}$/.test(pin) ? "PIN format looks good. Live serviceability needs a shipping API." : "Enter a valid 6-digit PIN code.");
+    const status = document.getElementById("pin-check-result");
+    const button = event.target.closest('[data-action="check-pin"]');
+    if (!/^\d{6}$/.test(pin)) {
+      if (status) status.textContent = "Enter a valid 6-digit PIN code.";
+      return;
+    }
+    if (!supabaseClient) {
+      if (status) status.textContent = "Live delivery checks are unavailable until the Supabase connection is configured.";
+      return;
+    }
+    if (!button) return;
+    button.disabled = true;
+    const originalText = button.textContent;
+    button.textContent = "Checking…";
+    if (status) status.textContent = "Checking courier availability…";
+    try {
+      const { data, error } = await supabaseClient.functions.invoke("shiprocket-tracking", {
+        body: { action: "serviceability", deliveryPostcode: pin, weight: 0.5 }
+      });
+      if (error) throw new Error(await edgeFunctionErrorMessage(error, "Shiprocket delivery check failed."));
+      if (!data || typeof data.available !== "boolean") {
+        throw new Error("Shiprocket returned an invalid delivery availability response.");
+      }
+      if (status) {
+        if (!data.available) {
+          status.textContent = `Delivery is not currently available for PIN code ${pin}.`;
+        } else {
+          const courier = typeof data.courier === "string" && data.courier ? ` via ${data.courier}` : "";
+          status.textContent = `Delivery is available for PIN code ${pin}, with an estimated delivery time of 7–10 days${courier}.`;
+        }
+      }
+    } catch (error) {
+      console.error("Could not check delivery serviceability.", error);
+      if (status) status.textContent = error.message || "Could not check delivery availability. Try again shortly.";
+    } finally {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
     return;
   }
   const page = event.target.closest("[data-page]");
@@ -1682,9 +2312,45 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "share-product") { await shareProduct(button.dataset.id); return; }
   if (action === "photo") { photoIndexes[button.dataset.id] = Number(button.dataset.index); render(); return; }
-  if (action === "add-cart") {
-    const line = cart.find((item) => item.id === button.dataset.id);
-    if (line) line.qty += 1; else cart.push({ id: button.dataset.id, qty: 1 });
+  if (action === "select-colour") {
+    const product = products.find((item) => item.id === button.dataset.id);
+    const variants = (product?.variants || []).filter((variant) => String(variant.colour || "").toLowerCase() === button.dataset.colour.toLowerCase() && variant.active !== false);
+    const current = productVariant(product, selectedVariantIds[button.dataset.id]);
+    const sameSize = variants.find((variant) => variant.size === current?.size && variantStock(variant, product) > 0);
+    selectedVariantIds[button.dataset.id] = (sameSize || variants.find((variant) => variantStock(variant, product) > 0) || variants[0])?.id;
+    photoIndexes[button.dataset.id] = 0;
+    render();
+    return;
+  }
+  if (action === "select-size") {
+    const product = products.find((item) => item.id === button.dataset.id);
+    const current = productVariant(product, selectedVariantIds[button.dataset.id]);
+    const variant = (product?.variants || []).find((item) => item.size === button.dataset.size
+      && (!current?.colour || String(item.colour || "").toLowerCase() === current.colour.toLowerCase()) && item.active !== false);
+    if (variant) selectedVariantIds[button.dataset.id] = variant.id;
+    photoIndexes[button.dataset.id] = 0;
+    render();
+    return;
+  }
+  if (action === "add-cart" || action === "buy-now") {
+    const product = products.find((item) => item.id === button.dataset.id);
+    const variantId = button.dataset.variantId || selectedVariantIds[button.dataset.id] || "";
+    const variant = productVariant(product, variantId);
+    const availableQuantity = variant ? variantStock(variant, product) : productStock(product);
+    if (!product || (availableQuantity !== null && availableQuantity <= 0)) {
+      toast("This item is currently out of stock.");
+      return;
+    }
+    if (action === "buy-now") {
+      checkoutModal([{ id: product.id, variant_id: variantId || null, qty: 1 }], "buy-now");
+      return;
+    }
+    const line = cart.find((item) => item.id === button.dataset.id && (item.variant_id || "") === variantId);
+    if (line && availableQuantity !== null && line.qty >= availableQuantity) {
+      toast("The requested quantity is no longer available.");
+      return;
+    }
+    if (line) line.qty += 1; else cart.push({ id: button.dataset.id, variant_id: variantId || null, qty: 1 });
     const couponCleared = clearIneligibleCoupon();
     persist(keys.cart, cart); render();
     toast(couponCleared ? "The coupon was removed because your bag no longer meets its minimum purchase." : "A lovely choice — added to your bag.");
@@ -1755,6 +2421,7 @@ document.addEventListener("click", async (event) => {
   if (action === "team-staff-toggle") {
     if (!hasAdminAccess(user) || !supabaseClient) { toast("Administrator access is required to manage team access."); return; }
     const active = button.dataset.active === "true";
+    if (!active && !window.confirm(`Pause access for ${button.dataset.email}?\n\nYou can restore access later. Click OK to continue, or Cancel to keep access enabled.`)) return;
     const { error } = await supabaseClient.from("team_staff")
       .update({ active, updated_at: new Date().toISOString() })
       .eq("email", button.dataset.email);
@@ -1800,6 +2467,8 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "customer-status") {
     const status = button.dataset.status;
+    const profile = customerProfiles.find((row) => row.id === button.dataset.id);
+    if (status === "suspended" && !window.confirm(`Suspend ${profile?.full_name || profile?.email || "this customer"}'s account?\n\nThe account can be reactivated later. Click OK to continue, or Cancel to stay on the safer side.`)) return;
     const reason = status === "suspended" ? window.prompt("Reason for suspending this account:") : null;
     if (status === "suspended" && reason === null) return;
     const { error } = await supabaseClient.rpc("set_customer_account_status", {
@@ -1809,8 +2478,8 @@ document.addEventListener("click", async (event) => {
     });
     if (error) { toast(error.message); return; }
     await refreshCloudCatalog();
-    const profile = customerProfiles.find((row) => row.id === button.dataset.id);
-    if (profile) customerDetailsModal(profile);
+    const updatedProfile = customerProfiles.find((row) => row.id === button.dataset.id);
+    if (updatedProfile) customerDetailsModal(updatedProfile);
     toast(status === "suspended" ? "Customer account suspended and audited." : "Customer account reactivated and audited.");
     return;
   }
@@ -1851,7 +2520,7 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "delete-coupon") {
     if (!hasAdminAccess(user) || !supabaseClient) { toast("Administrator access is required to manage coupons."); return; }
-    if (!window.confirm(`Delete coupon ${button.dataset.code}?`)) return;
+    if (!confirmPermanentRemoval(`coupon "${button.dataset.code}"`)) return;
     const { error } = await supabaseClient.from("coupons").delete().eq("code", button.dataset.code);
     if (error) { toast(error.message); return; }
     if (appliedCoupon === button.dataset.code) appliedCoupon = "";
@@ -1863,10 +2532,19 @@ document.addEventListener("click", async (event) => {
   if (action === "toggle-shop-filters") { shopFiltersOpen = !shopFiltersOpen; render(); return; }
   if (action === "clear-shop-filters") { shopCategory = "All"; shopBrand = "All"; shopSort = "featured"; render(); return; }
   if (action === "bag-quantity") {
-    const line = cart.find((item) => item.id === button.dataset.id);
+    const variantId = button.dataset.variantId || "";
+    const line = cart.find((item) => item.id === button.dataset.id && (item.variant_id || "") === variantId);
     if (!line) return;
-    line.qty = Number(line.qty || 1) + Number(button.dataset.delta || 0);
-    if (line.qty <= 0) cart = cart.filter((item) => item.id !== line.id);
+    const delta = Number(button.dataset.delta || 0);
+    const product = products.find((item) => item.id === button.dataset.id);
+    const variant = productVariant(product, variantId);
+    const availableQuantity = variant ? variantStock(variant, product) : productStock(product);
+    if (delta > 0 && availableQuantity !== null && line.qty >= availableQuantity) {
+      toast("The requested quantity is no longer available.");
+      return;
+    }
+    line.qty = Number(line.qty || 1) + delta;
+    if (line.qty <= 0) cart = cart.filter((item) => item !== line);
     const couponCleared = clearIneligibleCoupon();
     persist(keys.cart, cart);
     render();
@@ -1874,7 +2552,8 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (action === "remove-cart") {
-    cart = cart.filter((line) => line.id !== button.dataset.id);
+    const variantId = button.dataset.variantId || "";
+    cart = cart.filter((line) => line.id !== button.dataset.id || (line.variant_id || "") !== variantId);
     const couponCleared = clearIneligibleCoupon();
     persist(keys.cart, cart);
     if (currentPage === "Bag") render(); else { cartModal(); render(); }
@@ -1896,11 +2575,13 @@ document.addEventListener("click", async (event) => {
   if (action === "new-product") { productModal(null); return; }
   if (action === "new-promotion") { promotionModal(); return; }
   if (action === "new-carousel-slide") {
-    openWideModal(`<div class="modal-top"><span class="eyebrow">HOMEPAGE STORY</span><button class="modal-x" data-action="close">×</button></div><h2>Add a carousel slide.</h2><form id="carousel-create-form"><label>Image URL<input type="url" name="image_url" placeholder="https://…"></label><label>Upload image<input type="file" name="imageFile" accept="image/jpeg,image/png,image/webp"></label><label>Image description<input name="alt_text" maxlength="240" required></label><label>Caption<input name="note" maxlength="120"></label><label>Display order<input type="number" name="sort_order" value="${managedCarouselSlides.length}" step="1" required></label><label class="carousel-active"><input type="checkbox" name="active" checked> Show on homepage</label><button class="button button-dark full-button">Add slide</button></form>`);
+    openWideModal(`<div class="modal-top"><span class="eyebrow">HOMEPAGE STORY</span><button class="modal-x" data-action="close">×</button></div><h2>Add a carousel slide.</h2><form id="carousel-create-form"><label>Image URL<input type="url" name="image_url" placeholder="https://…"></label><label>Upload image<input type="file" name="imageFile" accept="image/jpeg,image/png,image/webp"></label><label>Product or page URL (optional)<input type="url" name="link_url" placeholder="https://your-store.com/product"></label><label>Image description<input name="alt_text" maxlength="240" required></label><label>Caption<input name="note" maxlength="120"></label><label>Display order<input type="number" name="sort_order" value="${managedCarouselSlides.length}" step="1" required></label><label class="carousel-active"><input type="checkbox" name="active" checked> Show on homepage</label><button class="button button-dark full-button">Add slide</button></form>`);
     return;
   }
   if (action === "delete-carousel-slide") {
     if (!hasAdminAccess(user) || !supabaseClient) { toast("Administrator sign-in is required to manage the homepage carousel."); return; }
+    const slide = managedCarouselSlides.find((item) => item.id === button.dataset.id);
+    if (!confirmPermanentRemoval(`homepage carousel image "${slide?.alt || slide?.note || "this slide"}"`)) return;
     const { error } = await supabaseClient.from("home_carousel").delete().eq("id", button.dataset.id);
     if (error) { toast(error.message); return; }
     await refreshCloudCatalog();
@@ -1919,36 +2600,168 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (action === "remove-promotion") {
-    if (!window.confirm("Remove this scheduled promotion?")) return;
+    const promotion = promotions.find((item) => item.id === button.dataset.id);
+    if (!confirmPermanentRemoval(`promotion "${promotion?.festival_name || "this scheduled promotion"}"`)) return;
     const { error } = await supabaseClient.from("promotions").delete().eq("id", button.dataset.id);
     if (error) { toast(error.message); return; }
     await refreshCloudCatalog();
     toast("Promotion removed.");
     return;
   }
+  if (action === "add-color-variant") {
+    const list = document.getElementById("product-variant-list");
+    if (list) list.insertAdjacentHTML("beforeend", variantEditorMarkup({}, list.querySelectorAll(".variant-editor").length));
+    return;
+  }
+  if (action === "add-size-color-variant") {
+    const list = button.closest(".size-stock-editor")?.querySelector(".size-color-list");
+    if (list) list.insertAdjacentHTML("beforeend", variantEditorMarkup({}, list.querySelectorAll(".variant-editor").length));
+    syncProductVariantFields();
+    return;
+  }
+  if (action === "remove-color-variant") {
+    if (!window.confirm("Remove this variant from the product form?\n\nThe change will take effect only when you save the product. Click OK to continue, or Cancel to keep it.")) return;
+    const list = button.closest(".size-color-list") || document.getElementById("product-variant-list");
+    button.closest(".variant-editor")?.remove();
+    if (list) list.querySelectorAll(".variant-editor").forEach((editor, index) => {
+      editor.dataset.index = String(index);
+      editor.querySelector("legend").textContent = `Variant ${index + 1}`;
+    });
+    return;
+  }
   if (action === "edit-product") { productModal(products.find((p) => p.id === button.dataset.id)); return; }
   if (action === "remove-product") {
-    if (supabaseClient) {
-      const { error } = await supabaseClient.from("products").delete().eq("id", button.dataset.id);
-      if (error) { toast(error.message); return; }
+    const product = products.find((item) => item.id === button.dataset.id);
+    if (!product) { toast("That item is no longer available."); return; }
+    if (product.variants?.length) {
+      if (!window.confirm(`Permanently delete item "${product.title}"?\n\nNext, choose which variants to delete. A second confirmation will list the exact variants. Click OK to continue, or Cancel to keep the item.`)) return;
+      productVariantRemovalModal(product);
+      return;
     }
-    products = products.filter((p) => p.id !== button.dataset.id); persist(keys.products, products); render(); toast("Item removed from your collection."); return;
+    if (!confirmPermanentRemoval(`item "${product.title}"`)) return;
+    if (supabaseClient) {
+      const { error } = await supabaseClient.rpc("admin_remove_product_variants", {
+        p_product_id: product.id,
+        p_variant_ids: []
+      });
+      if (error) {
+        const message = error.code === "PGRST202" || error.code === "42883"
+          ? "Safe product deletion is not installed. Run the updated supabase-setup.sql, then refresh."
+          : error.message;
+        toast(`Could not remove the product: ${message}`);
+        return;
+      }
+    }
+    products = products.filter((item) => item.id !== product.id);
+    persist(keys.products, products);
+    render();
+    toast("Item permanently removed from your collection.");
+    return;
+  }
+  if (action === "delete-selected-variants") {
+    const product = products.find((item) => item.id === button.dataset.id);
+    if (!product) { toast("That item is no longer available."); return; }
+    const selectedIds = [...document.querySelectorAll(".variant-delete-checkbox:checked")].map((input) => input.value);
+    if (!selectedIds.length) { toast("Select at least one variant to remove."); return; }
+
+    let currentVariants = product.variants || [];
+    if (supabaseClient) {
+      const { data, error } = await supabaseClient.from("product_variants")
+        .select("id,colour,size,sku,quantity,available_quantity,active")
+        .eq("product_id", product.id);
+      if (error) { toast(`Could not verify the current variants: ${error.message}`); return; }
+      currentVariants = data || [];
+    }
+    const currentVariantIds = new Set(currentVariants.map((variant) => variant.id));
+    if (selectedIds.some((id) => !currentVariantIds.has(id))) {
+      toast("The variant list changed. Refresh the product list and try again.");
+      return;
+    }
+    const selectedVariants = currentVariants.filter((variant) => selectedIds.includes(variant.id));
+    const removeProduct = selectedVariants.length === currentVariants.length;
+    if (!removeProduct && currentVariants.some((variant) => variant.quantity === null || variant.quantity === undefined)) {
+      toast("Assign stock quantities to all variants in Edit before removing only some variants.");
+      return;
+    }
+    const itemNames = selectedVariants.map((variant, index) => `• ${product.title} — ${productVariantLabel(variant, index)}`).join("\n");
+    const itemCountLabel = selectedVariants.length === 1 ? "item" : "items";
+    const removalDescription = removeProduct
+      ? `these ${selectedVariants.length} ${itemCountLabel} and product "${product.title}":\n\n${itemNames}`
+      : `these ${selectedVariants.length} ${itemCountLabel} from "${product.title}":\n\n${itemNames}`;
+    if (!confirmPermanentRemoval(removalDescription)) return;
+
+    button.disabled = true;
+    button.textContent = "Deleting…";
+    if (supabaseClient) {
+      const { error } = await supabaseClient.rpc("admin_remove_product_variants", {
+        p_product_id: product.id,
+        p_variant_ids: selectedIds
+      });
+      if (error) {
+        button.disabled = false;
+        button.textContent = "Delete selected";
+        const message = error.code === "PGRST202" || error.code === "42883"
+          ? "Safe variant deletion is not installed. Run the updated supabase-setup.sql, then refresh."
+          : error.message;
+        toast(`Could not remove the selected item(s): ${message}`);
+        return;
+      }
+    }
+    if (removeProduct) {
+      products = products.filter((item) => item.id !== product.id);
+      persist(keys.products, products);
+      closeModal();
+      render();
+      toast(`Product "${product.title}" and its variants were permanently removed.`);
+      return;
+    }
+
+    const remainingVariants = currentVariants.filter((variant) => !selectedIds.includes(variant.id));
+    product.variants = remainingVariants;
+    product.stock_quantity = remainingVariants.reduce((total, variant) => total + Number(variant.quantity || 0), 0);
+    product.stock_available = remainingVariants.reduce((total, variant) => total + Number(variant.available_quantity ?? variant.quantity ?? 0), 0);
+    if (supabaseClient) {
+      await refreshCloudCatalog();
+    } else {
+      persist(keys.products, products);
+    }
+    closeModal();
+    render();
+    toast(`${selectedVariants.length} variant${selectedVariants.length === 1 ? "" : "s"} permanently removed from "${product.title}".`);
+    return;
   }
   if (action === "remove-category") {
     const categoryName = button.dataset.category;
+    if (!confirmPermanentRemoval(`category "${categoryName}"`)) return;
     if (supabaseClient) {
       const { error } = await supabaseClient.from("categories").delete().eq("name", categoryName);
       if (error) { toast(error.message); return; }
     }
     categories = categories.filter((c) => c !== categoryName); delete categoryImages[categoryName]; persist(keys.categories, categories); persist(keys.categoryImages, categoryImages); render(); return;
   }
-  if (action === "new-review") { openModal(`<div class="modal-top"><span class="eyebrow">SHARE A LITTLE LOVE</span><button class="modal-x" data-action="close">×</button></div><h2>Add a customer review.</h2><form id="review-form"><label>Product<select name="productId" required>${products.map((p) => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join("")}</select></label><label>Customer name<input name="name" required></label><label>Rating<select name="rating"><option value="5">★★★★★</option><option value="4">★★★★☆</option><option value="3">★★★☆☆</option><option value="2">★★☆☆☆</option><option value="1">★☆☆☆☆</option></select></label><label>Review<textarea name="review" required></textarea></label><label>Customer photo URL<input type="url" name="photo"></label><button class="button button-dark full-button">Add review</button></form><small class="fine-print">Manually added admin review.</small>`); return; }
+  if (action === "new-review") { openModal(`<div class="modal-top"><span class="eyebrow">SHARE A LITTLE LOVE</span><button class="modal-x" data-action="close">×</button></div><h2>Add a customer review.</h2><form id="review-form"><label>Product<select name="productId" required>${products.map((p) => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join("")}</select></label><label>Customer name<input name="name" required></label><label>Rating<select name="rating"><option value="5">★★★★★</option><option value="4">★★★★☆</option><option value="3">★★★☆☆</option><option value="2">★★☆☆☆</option><option value="1">★☆☆☆☆</option></select></label><label>Review<textarea name="review" required></textarea></label><button class="button button-dark full-button">Add review</button></form><small class="fine-print">Manually added admin review. Customer uploads require a verified delivered purchase.</small>`); return; }
   if (action === "remove-review") {
+    const review = reviews.find((item) => item.id === button.dataset.id);
+    if (!confirmPermanentRemoval(`review from "${review?.name || "this customer"}"${review?.productTitle ? ` for "${review.productTitle}"` : ""}`)) return;
     if (supabaseClient) {
       const { error } = await supabaseClient.from("reviews").delete().eq("id", button.dataset.id);
       if (error) { toast(error.message); return; }
+      const mediaPaths = (review?.media || []).map((item) => item.path).filter(Boolean);
+      let mediaCleanupFailed = false;
+      if (mediaPaths.length) {
+        try {
+          const { error: mediaDeleteError } = await supabaseClient.storage.from("review-media").remove(mediaPaths);
+          if (mediaDeleteError) {
+            mediaCleanupFailed = true;
+            console.error("Review was removed, but its media files could not be removed.", mediaDeleteError);
+          }
+        } catch (mediaDeleteError) {
+          mediaCleanupFailed = true;
+          console.error("Review was removed, but its media files could not be removed.", mediaDeleteError);
+        }
+      }
       await refreshCloudCatalog();
-      toast("Review removed.");
+      toast(mediaCleanupFailed ? "Review removed, but its media could not be deleted. Check storage permissions." : "Review removed.");
       return;
     }
     reviews = reviews.filter((r) => r.id !== button.dataset.id); persist(keys.reviews, reviews); render(); toast("Review removed from this preview."); return;
@@ -1992,6 +2805,105 @@ document.addEventListener("input", (event) => {
   }
 });
 document.addEventListener("change", async (event) => {
+  if (event.target.matches(".variant-delete-checkbox")) {
+    const selection = document.querySelectorAll(".variant-delete-checkbox:checked");
+    const deleteButton = document.querySelector('[data-action="delete-selected-variants"]');
+    if (deleteButton) deleteButton.disabled = selection.length === 0;
+    return;
+  }
+  if (event.target.matches("#review-media-files")) {
+    reviewPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+    reviewPreviewUrls = [];
+    const input = event.target;
+    const files = [...input.files];
+    const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime"]);
+    const invalidFile = files.find((file) => !allowedTypes.has(file.type)
+      || file.size > (file.type.startsWith("video/") ? 50 : 8) * 1024 * 1024);
+    if (files.length > 5 || invalidFile) {
+      input.value = "";
+      document.getElementById("review-media-preview")?.replaceChildren();
+      toast(files.length > 5
+        ? "Choose no more than five photos or videos."
+        : "Use JPG, PNG, or WebP photos up to 8 MB and MP4, WebM, or MOV videos up to 50 MB.");
+      return;
+    }
+    const preview = document.getElementById("review-media-preview");
+    if (preview) {
+      preview.innerHTML = files.map((file) => {
+        const url = URL.createObjectURL(file);
+        reviewPreviewUrls.push(url);
+        return file.type.startsWith("video/")
+          ? `<video src="${esc(url)}" controls playsinline preload="metadata" aria-label="${esc(file.name)} preview"></video>`
+          : `<img src="${esc(url)}" alt="${esc(file.name)} preview">`;
+      }).join("");
+    }
+    return;
+  }
+  if (event.target.matches(".product-category-select")) {
+    const form = event.target.closest("#product-form");
+    const sizeOptions = document.getElementById("product-size-options");
+    const apparel = Boolean(apparelSizes[event.target.value]);
+    const globalToggle = form?.querySelector("#product-color-variants");
+    if (globalToggle && apparel) globalToggle.checked = false;
+    if (sizeOptions) {
+      const selected = [...sizeOptions.querySelectorAll(".size-selected:checked")].map((input) => input.value);
+      const basePrice = Number(form?.elements.price?.value || 0);
+      const preservedVariants = [...sizeOptions.querySelectorAll(".size-stock-editor")].flatMap((editor) => {
+        if (!editor.querySelector(".size-selected")?.checked) return [];
+        if (!editor.querySelector(".size-has-colours")?.checked) {
+          return [{ size: editor.dataset.size, quantity: Number(editor.querySelector(".size-stock-input").value) }];
+        }
+        return [...editor.querySelectorAll(".size-color-list .variant-editor")].map((row) => {
+          const imageUrls = String(row.querySelector(".variant-image-input").value)
+            .split(/[\n,]/).map((url) => url.trim()).filter(Boolean);
+          return {
+            size: editor.dataset.size,
+            colour: row.querySelector(".variant-colour-input").value.trim(),
+            quantity: Number(row.querySelector(".variant-quantity-input").value),
+            price_adjustment: Number(row.querySelector(".variant-price-input").value) - basePrice,
+            attributes: {
+              image_url: imageUrls[0] || "",
+              image_urls: imageUrls,
+              video_url: row.querySelector(".variant-video-input").value.trim()
+            }
+          };
+        });
+      });
+      sizeOptions.innerHTML = sizeOptionsMarkup(event.target.value, preservedVariants, selected, basePrice);
+      sizeOptions.hidden = !apparel;
+    }
+    const globalSection = document.getElementById("product-global-variant-section");
+    if (globalSection) globalSection.hidden = apparel;
+    const baseStock = document.getElementById("product-base-stock");
+    if (baseStock) baseStock.hidden = apparel || Boolean(globalToggle?.checked);
+    syncProductVariantFields();
+    return;
+  }
+  if (event.target.matches(".size-selected")) {
+    const editor = event.target.closest(".size-stock-editor");
+    const controls = editor?.querySelector(".size-stock-controls");
+    if (controls) controls.hidden = !event.target.checked;
+    syncProductVariantFields();
+    return;
+  }
+  if (event.target.matches(".size-has-colours")) {
+    const editor = event.target.closest(".size-stock-editor");
+    if (event.target.checked && editor && !editor.querySelector(".size-color-list .variant-editor")) {
+      editor.querySelector(".size-color-list")?.insertAdjacentHTML("beforeend", variantEditorMarkup({}, 0));
+    }
+    syncProductVariantFields();
+    return;
+  }
+  if (event.target.id === "product-color-variants") {
+    const list = document.getElementById("product-variant-list");
+    if (event.target.checked && list && !list.querySelector(".variant-editor")) {
+      list.insertAdjacentHTML("beforeend", variantEditorMarkup({}, 0));
+    }
+    const baseStock = document.getElementById("product-base-stock");
+    if (baseStock) baseStock.hidden = event.target.checked || Boolean(apparelSizes[document.querySelector(".product-category-select")?.value]);
+    syncProductVariantFields();
+    return;
+  }
   if (event.target.id === "category-filter") {
     shopCategory = event.target.value;
     shopBrand = "All";
@@ -2102,6 +3014,10 @@ document.addEventListener("submit", async (event) => {
         imageUrl = supabaseClient.storage.from("home-carousel-images").getPublicUrl(path).data.publicUrl;
       }
       if (!/^https?:\/\//i.test(imageUrl)) { toast("Add an HTTPS image URL or upload an image file."); return; }
+      const rawLinkUrl = String(data.get("link_url") || "").trim();
+      const linkUrl = safeHttpUrl(rawLinkUrl);
+      if (rawLinkUrl && !linkUrl) { toast("Enter a valid HTTP or HTTPS destination URL."); return; }
+      const savedSlide = managedCarouselSlides.find((slide) => slide.id === form.dataset.slideId);
       const payload = {
         image_url: imageUrl,
         alt_text: String(data.get("alt_text") || "").trim(),
@@ -2110,11 +3026,18 @@ document.addEventListener("submit", async (event) => {
         active: data.has("active"),
         updated_at: new Date().toISOString()
       };
+      if (rawLinkUrl || savedSlide?.link_url) payload.link_url = linkUrl || null;
       if (!form.dataset.slideId) payload.id = slideId;
       const result = form.dataset.slideId
         ? await supabaseClient.from("home_carousel").update(payload).eq("id", form.dataset.slideId).select("id").single()
         : await supabaseClient.from("home_carousel").insert(payload).select("id").single();
-      if (result.error) { toast(result.error.message); return; }
+      if (result.error) {
+        const missingLinkColumn = ["PGRST204", "42703"].includes(result.error.code) && /link_url/.test(result.error.message);
+        toast(missingLinkColumn
+          ? "Carousel destination links need the latest database schema. Run the updated supabase-setup.sql, then retry."
+          : result.error.message);
+        return;
+      }
       if (form.id === "carousel-create-form") closeModal();
       await refreshCloudCatalog();
       toast(form.dataset.slideId ? "Carousel slide updated." : "Carousel slide added.");
@@ -2254,10 +3177,15 @@ document.addEventListener("submit", async (event) => {
     const discountPercent = Number(data.get("discount_percent"));
     const minimumPurchase = Number(data.get("minimum_purchase"));
     const description = String(data.get("description") || "").trim();
+    const expiryDate = String(data.get("expiry_date") || "").trim();
     if (!/^[A-Z0-9_-]{2,32}$/.test(code)) { toast("Coupon code must be 2–32 letters, numbers, dashes or underscores."); return; }
     if (!name || !description || !Number.isInteger(discountPercent) || discountPercent < 1 || discountPercent > 100
       || !Number.isFinite(minimumPurchase) || minimumPurchase < 0) {
       toast("Enter a coupon name, reason, 1–100% discount, and a minimum purchase of zero or more.");
+      return;
+    }
+    if (expiryDate && (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate) || !Number.isFinite(new Date(`${expiryDate}T23:59:59+05:30`).getTime()))) {
+      toast("Choose a valid coupon expiry date.");
       return;
     }
     const payload = {
@@ -2266,7 +3194,8 @@ document.addEventListener("submit", async (event) => {
       description,
       discount_percent: discountPercent,
       minimum_purchase: Math.round(minimumPurchase * 100) / 100,
-      active: data.has("active")
+      active: data.has("active"),
+      expires_at: expiryDate ? new Date(`${expiryDate}T23:59:59.999+05:30`).toISOString() : null
     };
     const originalCode = form.dataset.originalCode;
     const result = originalCode
@@ -2320,13 +3249,17 @@ document.addEventListener("submit", async (event) => {
   if (form.id === "payment-form") {
     if (supabaseClient) {
       const button = form.querySelector("button[type='submit']");
-      if (button) await startRazorpayCheckout(button);
+      const provider = String(new FormData(form).get("provider") || "");
+      if (!button) { toast("The payment button is unavailable. Refresh and try again."); return; }
+      if (provider === "razorpay") await startRazorpayCheckout(button);
+      else if (provider === "phonepe" || provider === "paytm") await startExternalUpiCheckout(button, provider);
+      else toast("Choose a valid payment provider.");
       return;
     }
     const data = new FormData(form);
     const id = `SOVA${1043 + orders.length}`;
-    orders.unshift({ id, name: user.name, item: cart.map((line) => products.find((p) => p.id === line.id)?.title).filter(Boolean).join(", "), amount: cartTotal(), status: "Processing", city: "Your address", date: new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), payment: data.get("method") });
-    persist(keys.orders, orders); cart = []; appliedCoupon = ""; persist(keys.cart, cart); closeModal(); render(); toast(`Demo order ${id} placed — no payment was collected.`); return;
+    orders.unshift({ id, name: user.name, item: (checkoutLines || cart).map((line) => products.find((p) => p.id === line.id)?.title).filter(Boolean).join(", "), amount: cartTotal(), status: "Processing", city: "Your address", date: new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), payment: data.get("method") });
+    persist(keys.orders, orders); finishCheckout(); closeModal(); render(); toast(`Demo order ${id} placed — no payment was collected.`); return;
   }
   if (form.id === "refund-form") {
     const config = window.SOVA_SUPABASE_CONFIG;
@@ -2440,9 +3373,40 @@ document.addEventListener("submit", async (event) => {
     return;
   }
   if (form.id === "product-form") {
-    const data = Object.fromEntries(new FormData(form));
+    if (supabaseClient && !productInventorySchemaReady) {
+      toast("Product stock tables are not ready. Apply the latest supabase-setup.sql and refresh before saving products.");
+      return;
+    }
+    const formData = new FormData(form);
+    const data = Object.fromEntries(formData);
     const id = form.dataset.id || `sv-${Date.now()}`;
     const existingProduct = products.find((product) => product.id === id);
+    const isApparel = Boolean(apparelSizes[data.category]);
+    const selectedSizeEditors = [...form.querySelectorAll(".size-stock-editor")]
+      .filter((editor) => editor.querySelector(".size-selected")?.checked);
+    const selectedSizes = selectedSizeEditors.map((editor) => editor.dataset.size);
+    const colourVariantsEnabled = !isApparel && formData.has("colorVariants");
+    const editorValues = (editor, size = "") => ({
+      size,
+      colour: editor.querySelector(".variant-colour-input").value.trim(),
+      price: Number(editor.querySelector(".variant-price-input").value),
+      quantity: Number(editor.querySelector(".variant-quantity-input").value),
+      image_urls: String(editor.querySelector(".variant-image-input").value).split(/[\n,]/).map((url) => url.trim()).filter(Boolean),
+      image_files: [...editor.querySelector(".variant-image-file").files].filter((file) => file.size > 0),
+      video_url: editor.querySelector(".variant-video-input").value.trim(),
+      video_file: editor.querySelector(".variant-video-file").files[0] || null
+    });
+    const colourEditors = isApparel
+      ? selectedSizeEditors.flatMap((editor) => editor.querySelector(".size-has-colours")?.checked
+        ? [...editor.querySelectorAll(".size-color-list .variant-editor")].map((row) => editorValues(row, editor.dataset.size))
+        : [])
+      : colourVariantsEnabled
+        ? [...form.querySelectorAll("#product-variant-list .variant-editor")].map((editor) => editorValues(editor))
+        : [];
+    const sizeQuantities = new Map(selectedSizeEditors.map((editor) => [
+      editor.dataset.size,
+      Number(editor.querySelector(".size-stock-input").value)
+    ]));
     const originalImages = existingProduct?.images?.length
       ? existingProduct.images
       : existingProduct?.image ? [existingProduct.image] : [];
@@ -2459,25 +3423,65 @@ document.addEventListener("submit", async (event) => {
     }
     const videoUrls = String(data.videoUrls || "").split(/[\n,]/).map((url) => url.trim()).filter(Boolean);
     const videoUploads = [...form.querySelector('input[name="videos"]').files].filter((file) => file.size > 0);
+    if (isApparel && !selectedSizes.length) { toast("Select at least one apparel size and enter its stock."); return; }
+    const apparelSizesWithColours = selectedSizeEditors.filter((editor) => editor.querySelector(".size-has-colours")?.checked);
+    if (apparelSizesWithColours.some((editor) => !editor.querySelector(".size-color-list .variant-editor"))) {
+      toast("Add at least one colour variant to every size with colour variants enabled.");
+      return;
+    }
+    if (colourVariantsEnabled && !colourEditors.length) { toast("Add at least one colour variant or switch colour variants off."); return; }
+    if (colourEditors.some((variant) => !variant.colour || !Number.isFinite(variant.price) || variant.price < 1
+      || !Number.isInteger(variant.quantity) || variant.quantity < 0 || (!variant.image_urls.length && !variant.image_files.length))) {
+      toast("Each colour variant needs a colour name, sale price, whole-number stock, and an image URL or upload.");
+      return;
+    }
+    if (new Set(colourEditors.map((variant) => `${variant.size.toLowerCase()}|${variant.colour.toLowerCase()}`)).size !== colourEditors.length) {
+      toast("Colour names must be unique within each size.");
+      return;
+    }
+    if (isApparel && selectedSizeEditors.some((editor) => !editor.querySelector(".size-has-colours")?.checked
+      && (!Number.isInteger(sizeQuantities.get(editor.dataset.size)) || sizeQuantities.get(editor.dataset.size) < 0))) {
+      toast("Every selected size needs a whole-number stock quantity of zero or more.");
+      return;
+    }
     if (uploads.length && !supabaseClient) { toast("Connect Supabase before uploading product photos; use image URLs in preview mode."); return; }
     if (uploads.some((file) => !["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 8 * 1024 * 1024)) { toast("Use JPG, PNG, or WebP images up to 8 MB each."); return; }
     if (videoUploads.length && !supabaseClient) { toast("Connect Supabase before uploading product videos; use video URLs in preview mode."); return; }
     if (videoUploads.some((file) => !["video/mp4", "video/webm", "video/quicktime"].includes(file.type) || file.size > 50 * 1024 * 1024)) { toast("Use MP4, WebM, or MOV videos up to 50 MB each."); return; }
+    if (colourEditors.some((variant) => variant.image_files.some((file) => !["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 8 * 1024 * 1024))) {
+      toast("Use JPG, PNG, or WebP variant images up to 8 MB each.");
+      return;
+    }
+    if (colourEditors.some((variant) => variant.video_file && (!["video/mp4", "video/webm", "video/quicktime"].includes(variant.video_file.type) || variant.video_file.size > 50 * 1024 * 1024))) {
+      toast("Use MP4, WebM, or MOV variant videos up to 50 MB each.");
+      return;
+    }
+    if (colourEditors.some((variant) => (variant.image_files.length || variant.video_file) && !supabaseClient)) {
+      toast("Connect Supabase before uploading variant media; use image and video URLs in preview mode.");
+      return;
+    }
     const invalidVideoUrl = videoUrls.some((url) => {
       try { return !["http:", "https:"].includes(new URL(url).protocol); }
       catch { return true; }
     });
     if (invalidVideoUrl) { toast("Enter valid HTTP or HTTPS video URLs."); return; }
+    const invalidVariantUrl = colourEditors.some((variant) => [...variant.image_urls, variant.video_url].filter(Boolean).some((url) => {
+      try { return !["http:", "https:"].includes(new URL(url).protocol); }
+      catch { return true; }
+    }));
+    if (invalidVariantUrl) { toast("Enter valid HTTP or HTTPS variant image and video URLs."); return; }
     if (uploads.length) {
-      const uploadedImageUrls = [];
-      for (const file of uploads) {
+      const uploadResults = await Promise.all(uploads.map(async (file) => {
         const ext = file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1];
         const path = `${id}/${crypto.randomUUID()}.${ext}`;
         const { error } = await supabaseClient.storage.from("product-images").upload(path, file, { contentType: file.type, upsert: false });
-        if (error) { toast(error.message); return; }
+        if (error) return { error, name: file.name, url: "" };
         const { data: publicFile } = supabaseClient.storage.from("product-images").getPublicUrl(path);
-        uploadedImageUrls.push(publicFile.publicUrl);
-      }
+        return { error: null, name: file.name, url: publicFile.publicUrl };
+      }));
+      const failedUpload = uploadResults.find((result) => result.error);
+      if (failedUpload) { toast(`Could not upload ${failedUpload.name}: ${failedUpload.error.message}`); return; }
+      const uploadedImageUrls = uploadResults.map((result) => result.url);
       extraImages = [...uploadedImageUrls, ...extraImages];
       if (!image) image = extraImages.shift();
     }
@@ -2491,14 +3495,88 @@ document.addEventListener("submit", async (event) => {
         videoUrls.push(publicFile.publicUrl);
       }
     }
+    if (colourEditors.length) {
+      for (const variant of colourEditors) {
+        if (variant.image_files.length) {
+          const imageResults = await Promise.all(variant.image_files.map(async (file) => {
+            const ext = file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1];
+            const path = `${id}/variants/${crypto.randomUUID()}.${ext}`;
+            const { error } = await supabaseClient.storage.from("product-images").upload(path, file, { contentType: file.type, upsert: false });
+            return error
+              ? { error, name: file.name, url: "" }
+              : { error: null, name: file.name, url: supabaseClient.storage.from("product-images").getPublicUrl(path).data.publicUrl };
+          }));
+          const failedImage = imageResults.find((result) => result.error);
+          if (failedImage) { toast(`Variant image upload failed for ${failedImage.name}: ${failedImage.error.message}`); return; }
+          variant.image_urls = [...imageResults.map((result) => result.url), ...variant.image_urls];
+        }
+        variant.image_urls = [...new Set(variant.image_urls)];
+        variant.image_url = variant.image_urls[0] || "";
+        if (variant.video_file) {
+          const ext = variant.video_file.type === "video/quicktime" ? "mov" : variant.video_file.type.split("/")[1];
+          const path = `${id}/variants/${crypto.randomUUID()}.${ext}`;
+          const { error } = await supabaseClient.storage.from("product-videos").upload(path, variant.video_file, { contentType: variant.video_file.type, upsert: false });
+          if (error) { toast(`Variant video upload failed: ${error.message}`); return; }
+          variant.video_url = supabaseClient.storage.from("product-videos").getPublicUrl(path).data.publicUrl;
+        }
+      }
+    }
     if (!image) { toast("Add a product image URL or upload at least one product photo."); return; }
     const specs = Object.fromEntries(data.specs.split("\n").map((line) => line.split(/:(.*)/s).map((part) => part.trim())).filter(([key, value]) => key && value));
-    const product = { id, title: data.title.trim(), brand: String(data.brand || "").trim(), category: data.category, price: Number(data.price), original: Number(data.original), cost_price: data.costPrice === "" ? null : Number(data.costPrice), tax_rate: Number(data.taxRate), admin_rating: data.adminRating === "" ? null : Number(data.adminRating), stock_quantity: Number(data.stock), sku: String(data.sku || "").trim(), status: String(data.status), tag: data.tag.trim() || "A Sova find", image, images: [image, ...new Set(extraImages.filter((url) => url !== image))], video_urls: [...new Set(videoUrls)], description: data.description.trim(), features: data.features.split("\n").map((item) => item.trim()).filter(Boolean), specs };
+    const product = { id, title: data.title.trim(), brand: String(data.brand || "").trim(), category: data.category, price: Number(data.price), original: Number(data.original), cost_price: data.costPrice === "" ? null : Number(data.costPrice), tax_rate: Number(data.taxRate), admin_rating: data.adminRating === "" ? null : Number(data.adminRating), stock_quantity: 0, stock_available: 0, sku: String(data.sku || "").trim(), status: String(data.status), tag: data.tag.trim() || "A Sova find", image, images: [image, ...new Set(extraImages.filter((url) => url !== image))], video_urls: [...new Set(videoUrls)], description: data.description.trim(), features: data.features.split("\n").map((item) => item.trim()).filter(Boolean), specs, variants: [] };
     if (product.price >= product.original) { toast("Original price should be higher than the sale price."); return; }
     if (product.cost_price !== null && (!Number.isFinite(product.cost_price) || product.cost_price < 0)) { toast("Unit cost must be zero or a positive amount."); return; }
     if (product.admin_rating !== null && (!Number.isFinite(product.admin_rating) || product.admin_rating < 4.5 || product.admin_rating > 5 || Math.round(product.admin_rating * 10) !== product.admin_rating * 10)) { toast("Admin rating must be between 4.5 and 5, to one decimal place."); return; }
-    if (!Number.isInteger(product.stock_quantity) || product.stock_quantity < 0) { toast("Stock quantity must be a whole number of zero or more."); return; }
     if (!Number.isFinite(product.tax_rate) || product.tax_rate < 0 || product.tax_rate > 100) { toast("Tax rate must be between 0 and 100 percent."); return; }
+    const sizeValues = apparelSizes[product.category] || [];
+    if (selectedSizes.some((size) => !sizeValues.includes(size))) { toast("Choose sizes that match the selected apparel category."); return; }
+    const variantDefinitions = [];
+    const previousVariants = existingProduct?.variants || [];
+    if (isApparel) {
+      selectedSizeEditors.forEach((sizeEditor) => {
+        const size = sizeEditor.dataset.size;
+        if (sizeEditor.querySelector(".size-has-colours")?.checked) {
+          colourEditors.filter((colour) => colour.size === size).forEach((colour) => {
+            const previous = previousVariants.find((variant) => variant.colour?.toLowerCase() === colour.colour.toLowerCase() && variant.size === size);
+            variantDefinitions.push({
+              id: previous?.id || crypto.randomUUID(), size, colour: colour.colour,
+              quantity: colour.quantity,
+              price_adjustment: Math.round((colour.price - product.price) * 100) / 100,
+              attributes: { image_url: colour.image_url, image_urls: colour.image_urls, ...(colour.video_url ? { video_url: colour.video_url } : {}) },
+              active: true
+            });
+          });
+        } else {
+          const previous = previousVariants.find((variant) => !variant.colour && variant.size === size);
+          variantDefinitions.push({
+            id: previous?.id || crypto.randomUUID(), size, colour: null,
+            quantity: sizeQuantities.get(size), price_adjustment: 0,
+            attributes: {}, active: true
+          });
+        }
+      });
+    } else if (colourVariantsEnabled) {
+      colourEditors.forEach((colour) => {
+        const previous = previousVariants.find((variant) => variant.colour?.toLowerCase() === colour.colour.toLowerCase() && !variant.size);
+        variantDefinitions.push({
+          id: previous?.id || crypto.randomUUID(), size: null, colour: colour.colour,
+          quantity: colour.quantity,
+          price_adjustment: Math.round((colour.price - product.price) * 100) / 100,
+          attributes: { image_url: colour.image_url, image_urls: colour.image_urls, ...(colour.video_url ? { video_url: colour.video_url } : {}) },
+          active: true
+        });
+      });
+    }
+    product.variants = variantDefinitions;
+    product.stock_quantity = variantDefinitions.length
+      ? variantDefinitions.reduce((total, variant) => total + variant.quantity, 0)
+      : Number(data.stock);
+    product.stock_available = product.stock_quantity;
+    if (!Number.isInteger(product.stock_quantity) || product.stock_quantity < 0) { toast("Stock quantity must be a whole number of zero or more."); return; }
+    if (variantDefinitions.some((variant) => product.price + variant.price_adjustment >= product.original)) {
+      toast("Original price must be higher than the sale price of every size and colour variant.");
+      return;
+    }
     if (supabaseClient) {
       const { error } = await supabaseClient.from("products").upsert({
         id: product.id, title: product.title, brand: product.brand, category: product.category, price: product.price,
@@ -2511,8 +3589,43 @@ document.addEventListener("submit", async (event) => {
         ? await supabaseClient.from("product_costs").delete().eq("product_id", id)
         : await supabaseClient.from("product_costs").upsert({ product_id: id, unit_cost: product.cost_price }, { onConflict: "product_id" });
       if (costResult.error) { toast(`Product saved, but its private cost was not saved: ${costResult.error.message}`); return; }
-      const { error: inventoryError } = await supabaseClient.from("inventory").upsert({ product_id: id, quantity: product.stock_quantity, updated_at: new Date().toISOString() }, { onConflict: "product_id" });
-      if (inventoryError) { toast(`Product saved, but stock was not saved: ${inventoryError.message}`); return; }
+      const variantRows = product.variants.map((variant) => ({
+        id: variant.id, product_id: id, size: variant.size, colour: variant.colour,
+        sku: variant.sku || null, attributes: variant.attributes,
+        price_adjustment: variant.price_adjustment, quantity: variant.quantity, active: true
+      }));
+      let savedVariants = [];
+      if (variantRows.length) {
+        const { data: variantData, error: variantError } = await supabaseClient.from("product_variants")
+          .upsert(variantRows).select("id,size,colour,attributes,price_adjustment,quantity,available_quantity,active");
+        if (variantError) { toast(`Product details were saved, but its variants were not: ${variantError.message}`); return; }
+        savedVariants = variantData.map((variant) => ({
+          id: variant.id, size: variant.size || "", colour: variant.colour || "",
+          attributes: variant.attributes || {}, price_adjustment: Number(variant.price_adjustment || 0),
+          quantity: Number(variant.quantity || 0), available_quantity: Number(variant.available_quantity ?? variant.quantity ?? 0),
+          active: Boolean(variant.active)
+        }));
+      }
+      let retiredVariants = supabaseClient.from("product_variants").update({ active: false }).eq("product_id", id);
+      if (savedVariants.length) retiredVariants = retiredVariants.not("id", "in", `(${savedVariants.map((variant) => variant.id).join(",")})`);
+      const { error: retireError } = await retiredVariants;
+      if (retireError) { toast(`Product was saved, but removed variants could not be retired: ${retireError.message}`); return; }
+      product.variants = savedVariants;
+      product.stock_quantity = savedVariants.reduce((total, variant) => total + variant.quantity, 0) || (!variantRows.length ? product.stock_quantity : 0);
+      product.stock_available = savedVariants.reduce((total, variant) => total + variant.available_quantity, 0) || (!variantRows.length ? product.stock_quantity : 0);
+      const { data: inventoryData, error: inventoryError } = await supabaseClient.rpc("admin_set_inventory_quantity", {
+        p_product_id: id, p_quantity: product.stock_quantity
+      });
+      if (inventoryError) {
+        if (inventoryError.code === "PGRST202" || inventoryError.code === "42883") {
+          toast("Stock repair is not installed. Run supabase-inventory-repair.sql in Supabase SQL Editor, then refresh.");
+        } else {
+          toast(`Product and variants were saved, but stock was not: ${inventoryError.message}`);
+        }
+        return;
+      }
+      product.stock_quantity = Number(inventoryData?.quantity ?? product.stock_quantity);
+      product.stock_available = Number(inventoryData?.available_quantity ?? product.stock_quantity);
     }
     let imageCleanupWarning = "";
     if (supabaseClient && existingProduct) {
@@ -2590,17 +3703,86 @@ document.addEventListener("submit", async (event) => {
     }
     if (!user) { toast("Sign in is required to submit a customer review."); return; }
     if (supabaseClient) {
-      const { error } = await supabaseClient.from("reviews").insert({
-        product_id: productId,
-        user_id: user.id,
-        reviewer_name: user.name,
-        rating: Number(data.get("rating")),
-        body: String(data.get("review")).trim(),
-        photo_url: String(data.get("photo") || "").trim() || null
-      });
-      if (error) { toast(error.message); return; }
-      form.reset();
+      const orderItemId = form.dataset.orderItemId || "";
+      if (!orderItemId || !eligibleReviewItems(productId).some((item) => item.order_item_id === orderItemId)) {
+        toast("A paid, delivered purchase is required to submit this review.");
+        return;
+      }
+      if (reviewForOrderItem(orderItemId)) {
+        toast("You have already submitted a review for this purchased item.");
+        return;
+      }
+      const files = [...(form.querySelector("#review-media-files")?.files || [])];
+      const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime"]);
+      if (files.length > 5 || files.some((file) => !allowedTypes.has(file.type)
+        || file.size > (file.type.startsWith("video/") ? 50 : 8) * 1024 * 1024)) {
+        toast("Choose up to five supported photos or videos within the displayed file-size limits.");
+        return;
+      }
+      const submitButton = form.querySelector("button[type='submit']");
+      if (submitButton) { submitButton.disabled = true; submitButton.textContent = "Uploading your review…"; }
+      const uploadedPaths = [];
+      const removeUploadedMedia = async () => {
+        if (!uploadedPaths.length) return;
+        try {
+          const { error: cleanupError } = await supabaseClient.storage.from("review-media").remove(uploadedPaths);
+          if (cleanupError) console.error("Could not clean up unlinked review media.", cleanupError);
+        } catch (cleanupError) {
+          console.error("Could not clean up unlinked review media.", cleanupError);
+        }
+      };
+      const extensionByType = {
+        "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
+        "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov"
+      };
+      for (const file of files) {
+        const path = `${user.id}/${orderItemId}/${crypto.randomUUID()}.${extensionByType[file.type]}`;
+        let uploadError = null;
+        try {
+          const result = await supabaseClient.storage.from("review-media").upload(path, file, {
+            contentType: file.type,
+            upsert: false
+          });
+          uploadError = result.error;
+        } catch (error) {
+          uploadError = error;
+        }
+        if (uploadError) {
+          await removeUploadedMedia();
+          if (submitButton) { submitButton.disabled = false; submitButton.textContent = "Submit review"; }
+          console.error("Could not upload customer review media.", uploadError);
+          toast(`Could not upload review media: ${uploadError.message || "Check your connection and try again."}`);
+          return;
+        }
+        uploadedPaths.push(path);
+      }
+      let reviewInsertError = null;
+      try {
+        const result = await supabaseClient.from("reviews").insert({
+          product_id: productId,
+          order_item_id: orderItemId,
+          user_id: user.id,
+          reviewer_name: user.name || user.email || "Sova customer",
+          rating: Number(data.get("rating")),
+          body: String(data.get("review")).trim(),
+          media_urls: uploadedPaths
+        });
+        reviewInsertError = result.error;
+      } catch (error) {
+        reviewInsertError = error;
+      }
+      if (reviewInsertError) {
+        await removeUploadedMedia();
+        if (submitButton) { submitButton.disabled = false; submitButton.textContent = "Submit review"; }
+        console.error("Could not submit a verified customer review.", reviewInsertError);
+        toast(reviewInsertError.code === "23505"
+          ? "A review has already been submitted for this purchased item."
+          : `Your review could not be submitted: ${reviewInsertError.message || "Check your connection and try again."}`);
+        return;
+      }
       toast("Thanks! Your review is awaiting verification.");
+      closeModal();
+      await refreshCloudCatalog();
       return;
     }
     reviews.push({ id: `rv-${Date.now()}`, productId, name: user.name, text: String(data.get("review")).trim(), rating: Number(data.get("rating")), photo: String(data.get("photo") || "").trim() });
@@ -2633,8 +3815,8 @@ async function initializeSupabase() {
   savedAddresses = [];
   if (isAdminRoute) {
     products = [];
-    categories = [];
-    categoryImages = {};
+    categories = [...seedCategories];
+    categoryImages = { ...seedCategoryImages };
     reviews = [];
   }
   window.SovaAuth.onAuthStateChange(supabaseClient, (event, session) => {
@@ -2645,6 +3827,7 @@ async function initializeSupabase() {
       customerProfile = null;
       savedAddresses = [];
       orders = [];
+      myProductReviews = [];
       wishlistId = null;
       if (previousUserId) {
         likes = [];
@@ -2656,6 +3839,14 @@ async function initializeSupabase() {
     if (event === "SIGNED_IN") window.SOVA_LOG_ANALYTICS?.("login", { method: session?.user?.app_metadata?.provider || "unknown" });
     if (event === "PASSWORD_RECOVERY") {
       openModal(`<div class="modal-top"><span class="eyebrow">SECURE ACCOUNT</span></div><h2>Choose a new password.</h2><form id="update-password-form"><label>New password<input type="password" name="password" minlength="8" autocomplete="new-password" required></label><button class="button button-dark full-button">Update password</button></form>`);
+    }
+    if (event === "SIGNED_IN" && pendingCheckout) {
+      const checkout = pendingCheckout;
+      pendingCheckout = null;
+      setTimeout(async () => {
+        await refreshCloudCatalog();
+        checkoutModal(checkout.lines, checkout.mode);
+      }, 0);
     }
     render();
     if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") setTimeout(() => refreshCloudCatalog(), 0);
@@ -2673,6 +3864,35 @@ async function initializeSupabase() {
   user = userFromAuthUser(authSession?.user);
   render();
   await refreshCloudCatalog();
+  await confirmExternalUpiReturn();
+}
+async function confirmExternalUpiReturn() {
+  const params = new URLSearchParams(window.location.search);
+  const orderId = params.get("upi_order") || "";
+  const provider = params.get("upi_provider") || "";
+  if (!orderId || !["phonepe", "paytm"].includes(provider)) return;
+  try {
+    const { data, error } = await supabaseClient.functions.invoke("upi-checkout", {
+      body: { action: "verify-order", provider, orderId }
+    });
+    if (error) throw new Error(await edgeFunctionErrorMessage(error, "Could not verify the UPI payment."));
+    if (data?.status === "paid") {
+      toast(`${provider === "phonepe" ? "PhonePe" : "Paytm"} payment confirmed. Order ${orderId} is confirmed.`);
+      await refreshCloudCatalog();
+    } else if (data?.status === "failed") {
+      toast(`${provider === "phonepe" ? "PhonePe" : "Paytm"} payment was not completed.`);
+    } else {
+      toast("Payment status is still pending. Check My Orders before trying again.");
+      return;
+    }
+    params.delete("upi_order");
+    params.delete("upi_provider");
+    const query = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
+  } catch (error) {
+    console.error("Could not verify the external UPI payment.", error);
+    toast(error.message || "Could not verify the payment. Check My Orders before retrying.");
+  }
 }
 document.addEventListener("submit", async (event) => {
   const form = event.target;

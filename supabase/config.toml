@@ -1,6 +1,9 @@
 [functions.razorpay-checkout]
 verify_jwt = false
 
+[functions.upi-checkout]
+verify_jwt = false
+
 [functions.shiprocket-tracking]
 verify_jwt = false
 

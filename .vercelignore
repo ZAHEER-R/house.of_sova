@@ -1,0 +1,12 @@
+.env*
+.git/**
+.firebase/**
+.vercel/**
+node_modules/**
+razorpay-secret.txt
+lib/razorpay.txt
+lib/emails.txt
+setup*.txt
+supabase/**
+supabase-setup.sql
+supabase-inventory-repair.sql

@@ -295,11 +295,13 @@ Deno.serve(async (request) => {
     }
     const authorization = `Basic ${btoa(`${razorpayKeyId}:${razorpayKeySecret}`)}`;
     let qrIsClosed = false;
+    let closeStatus: number | null = null;
     try {
       const closeResponse = await fetch(
         `https://api.razorpay.com/v1/payments/qr_codes/${encodeURIComponent(payment.provider_qr_code_id)}/close`,
         { method: "POST", headers: { Authorization: authorization } },
       );
+      closeStatus = closeResponse.status;
       qrIsClosed = closeResponse.ok;
       if (!qrIsClosed) {
         const qrResponse = await fetch(
@@ -331,7 +333,7 @@ Deno.serve(async (request) => {
           status: latestOrder.payment_status,
         });
       }
-      console.error("Razorpay could not close the UPI QR code.", closeResponse.status);
+      console.error("Razorpay could not close the UPI QR code.", closeStatus);
       return jsonResponse({ error: "Could not close the payment QR. Please retry cancellation." }, 502);
     }
     const paymentStatus = body.action === "expire-upi-qr" ? "Expired" : "Failed";
@@ -656,9 +658,12 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "Provide an order, a positive refund amount and a reason." }, 400);
     }
     const { data: payment, error: paymentError } = await service.from("payments")
-      .select("id,provider_payment_id,amount,status")
+      .select("id,provider,provider_payment_id,amount,status")
       .eq("order_id", orderId)
       .maybeSingle();
+    if (payment && payment.provider !== "razorpay") {
+      return jsonResponse({ error: "Provider-specific refunds for PhonePe and Paytm are not available here yet." }, 409);
+    }
     if (paymentError || !payment?.provider_payment_id || !["captured", "partially_refunded"].includes(payment.status)) {
       if (paymentError) console.error("Could not load payment for refund.", paymentError);
       return jsonResponse({ error: "A captured Razorpay payment was not found for this order." }, 409);

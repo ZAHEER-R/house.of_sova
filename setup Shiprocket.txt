@@ -1,14 +1,13 @@
-LEGACY: SHIPROCKET SETUP
+SHIPROCKET SETUP — PIN SERVICEABILITY
 
-The storefront now uses TrackCourier. Follow `setup TrackCourier.txt` to configure the active tracking integration. This guide applies only to the legacy Shiprocket Edge Function.
+The product-page PIN check uses Shiprocket's courier serviceability API through the `shiprocket-tracking` Supabase Edge Function. TrackCourier remains the live shipment-tracking integration; see `setup TrackCourier.txt` for its configuration.
 
-The `shiprocket-tracking` Supabase Edge Function fetches real carrier tracking data using Shiprocket's API. Customers can enter a valid AWB on the Track page without signing in; the server returns Shiprocket's status, ETA, tracking link and reported scan timeline. For an order-ID lookup, the customer must sign in and own that order. Public AWB lookups do not reveal customer/order details or write an unregistered shipment to the database. The function records only carrier events for shipments already registered in Sova.
+The function checks a customer's delivery PIN against the configured pickup PIN and reports whether Shiprocket offers a courier service for the requested shipment weight. It does not create an order or expose Shiprocket credentials to the browser.
 
 ## 1. Prepare Shiprocket
 
 1. Create and verify the Shiprocket account and complete any required business setup.
-2. Confirm that the account can use the external API and that the entered AWB belongs to a shipment visible to that account.
-3. Use a test shipment/AWB when testing. Tracking results may legitimately be empty until the carrier posts its first scan.
+2. Confirm that the account can use Shiprocket's external API.
 
 ## 2. Configure server-only credentials
 
@@ -16,8 +15,9 @@ In Supabase Dashboard → **Project Settings → Edge Functions → Secrets**, a
 
 - `SHIPROCKET_EMAIL` — the email used by the Shiprocket API account.
 - `SHIPROCKET_PASSWORD` — the corresponding Shiprocket account password.
+- `SHIPROCKET_PICKUP_POSTCODE` — the six-digit PIN code from which Sova dispatches orders.
 
-These are used only by the Edge Function to request a Shiprocket API token. Never put them in `app.js`, `supabase-config.js`, browser storage, or a committed `.env` file. Do not send them in chat.
+The email and password are used only by the Edge Function to request a Shiprocket API token. Keep all three values server-side; never put them in `app.js`, `supabase-config.js`, browser storage, or a committed `.env` file.
 
 ## 3. Deploy the function
 
@@ -29,9 +29,15 @@ supabase link --project-ref YOUR_PROJECT_REF
 supabase functions deploy shiprocket-tracking
 ```
 
-Keep normal Supabase JWT verification enabled; do **not** deploy it with `--no-verify-jwt`. The storefront sends the public anon key for public AWB lookups, while order-ID lookups additionally require and verify the signed-in customer's session.
+The function accepts public PIN availability checks; its existing order-ID tracking action verifies the signed-in customer's session before returning order data.
 
-## 4. Connect an order and verify tracking
+## 4. Verify PIN availability
+
+Open a product page, enter a six-digit delivery PIN, and select **Check**. The function calls Shiprocket's courier serviceability API using the configured pickup PIN. A configured Shiprocket account and valid pickup postcode are required for live results.
+
+## 5. Legacy shipment tracking
+
+The `shiprocket-tracking` function still supports its existing authenticated order/AWB tracking action, but the storefront's Track page uses TrackCourier.
 
 1. Place an order using the Razorpay test flow, or use an existing order in the admin panel.
 2. In **Admin → Orders**, save the actual courier name and AWB/consignment number on Sova orders so carrier events can also be attached to their shipment timeline.

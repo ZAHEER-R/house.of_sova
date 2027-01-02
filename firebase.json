@@ -10,10 +10,13 @@
       "**/firebase-debug.*.log",
       "razorpay-secret.txt",
       "lib/razorpay.txt",
+      "lib/emails.txt",
       "setup Razorpay.txt",
       "setup Shiprocket.txt",
+      "setup*.txt",
       ".env*",
       "supabase-setup.sql",
+      "supabase-inventory-repair.sql",
       "supabase/**"
     ],
     "headers": [

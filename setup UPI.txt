@@ -1,0 +1,74 @@
+PHONEPE AND PAYTM CHECKOUT SETUP
+
+The storefront now has server-side checkout flows for PhonePe and Paytm. Provider secrets stay in Supabase Edge Function secrets; neither the browser nor this repository should contain merchant credentials. Start in each provider's sandbox/test environment. These hosted checkouts may show payment methods enabled for the merchant, not only UPI.
+
+## 1. Prepare merchant accounts
+
+Complete merchant onboarding with PhonePe and/or Paytm and enable payment gateway checkout for the website. Obtain sandbox credentials first. Production credentials must only be used after sandbox testing and account approval.
+
+PhonePe Standard Checkout needs:
+
+- Client ID
+- Client Secret
+- Client Version
+
+Paytm Checkout needs:
+
+- Merchant ID (MID)
+- Merchant Key (16-byte AES-128 key)
+- Website name (`WEBSTAGING` for staging; use the production value assigned to the merchant, commonly `DEFAULT`)
+
+Do not send these values in chat, put them in frontend configuration, or commit them.
+
+## 2. Configure Supabase Edge Function secrets
+
+In Supabase Dashboard → **Project Settings → Edge Functions → Secrets**, set the credentials for each provider you will enable:
+
+- `PHONEPE_CLIENT_ID`
+- `PHONEPE_CLIENT_SECRET`
+- `PHONEPE_CLIENT_VERSION`
+- `PHONEPE_ENVIRONMENT` — `sandbox` or `production`
+- `PAYTM_MID`
+- `PAYTM_MERCHANT_KEY`
+- `PAYTM_WEBSITE`
+- `PAYTM_ENVIRONMENT` — `staging` or `production`
+- `SOVA_PUBLIC_SITE_URL` — the HTTPS storefront origin, such as `https://shop.example.com`
+- `SOVA_SHIPPING_FEE_PAISE` — shipping charge in paise, such as `9900` or `0`
+- `SOVA_FREE_SHIPPING_THRESHOLD_PAISE` — free-shipping threshold in paise, such as `199900`
+
+Set only the variables for the provider being enabled. Supabase supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` to the function. Never expose the service-role key to the browser.
+
+## 3. Apply configuration and deploy
+
+From the project directory, link the Supabase CLI to the correct project and deploy the function:
+
+```powershell
+supabase login
+supabase link --project-ref YOUR_PROJECT_REF
+supabase functions deploy upi-checkout --no-verify-jwt
+```
+
+`supabase/config.toml` disables platform JWT verification for this function because Paytm's server callback has no Supabase session. Customer actions independently require a valid Supabase access token, and the callback is accepted only after Paytm checksum verification and a server-to-server status check.
+
+The Paytm callback endpoint is:
+
+```text
+https://YOUR_PROJECT_REF.supabase.co/functions/v1/upi-checkout?callback=paytm
+```
+
+The function supplies this callback URL during Paytm transaction creation. If your Paytm merchant dashboard requires callback URL registration, register the exact URL above. For PhonePe, ensure the storefront origin in `SOVA_PUBLIC_SITE_URL` is an allowed redirect origin in the merchant dashboard.
+
+## 4. Test before going live
+
+1. Confirm that the Supabase payment/order schema and checkout RPC functions from `supabase-setup.sql` are installed, and that the function deploy completed.
+2. Add a low-value order in the storefront and complete a PhonePe sandbox payment. Confirm the return status is verified server-side and the order becomes Paid.
+3. Repeat with Paytm staging, including a failed/cancelled transaction. Confirm its callback is signed, its server status is checked, and failed orders release their inventory reservation.
+4. Test a pending payment return and verify that the storefront reports it as pending rather than claiming success.
+5. Review Supabase Edge Function logs and the order/payment rows. Never treat a browser redirect alone as proof of payment.
+6. After successful tests and merchant approval, replace sandbox secrets with production credentials and change the corresponding environment variables to `production`.
+
+Admin refunds in the current dashboard remain Razorpay-only. PhonePe and Paytm payments are deliberately rejected by the Razorpay refund endpoint until provider-specific refund APIs are implemented.
+
+## 5. Enable Vercel Web Analytics
+
+The Vercel Analytics script is included in `index.html`. In the Vercel Dashboard, open the linked project → **Analytics** → **Enable** (or **Enable Web Analytics**), then deploy/redeploy the site through Vercel and verify traffic in the Analytics tab. Analytics will not collect if the deployed site is only served from Firebase Hosting or another host; the Vercel script endpoint must be available from the same deployed origin.

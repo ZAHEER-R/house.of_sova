@@ -292,9 +292,38 @@ create table if not exists public.product_variants (
   colour text,
   attributes jsonb not null default '{}'::jsonb,
   price_adjustment numeric(12,2) not null default 0,
+  quantity integer check (quantity is null or quantity >= 0),
+  reserved integer not null default 0,
+  available_quantity integer generated always as (
+    case when quantity is null then null else quantity - reserved end
+  ) stored,
+  constraint product_variants_stock_reservation_check check (
+    (quantity is null and reserved = 0) or
+    (quantity is not null and reserved >= 0 and reserved <= quantity)
+  ),
   active boolean not null default true,
   created_at timestamptz not null default now()
 );
+alter table public.product_variants add column if not exists quantity integer check (quantity is null or quantity >= 0);
+alter table public.product_variants add column if not exists reserved integer not null default 0;
+alter table public.product_variants add column if not exists available_quantity integer generated always as (
+  case when quantity is null then null else quantity - reserved end
+) stored;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.product_variants'::regclass
+      and conname = 'product_variants_stock_reservation_check'
+  ) then
+    alter table public.product_variants
+      add constraint product_variants_stock_reservation_check check (
+        (quantity is null and reserved = 0) or
+        (quantity is not null and reserved >= 0 and reserved <= quantity)
+      );
+  end if;
+end
+$$;
 
 create table if not exists public.product_categories (
   product_id text not null references public.products(id) on delete cascade,
@@ -307,9 +336,48 @@ create table if not exists public.inventory (
   product_id text primary key references public.products(id) on delete cascade,
   quantity integer not null default 0 check (quantity >= 0),
   reserved integer not null default 0 check (reserved >= 0 and reserved <= quantity),
+  available_quantity integer generated always as (quantity - reserved) stored,
   updated_at timestamptz not null default now()
 );
 alter table public.inventory add column if not exists reserved integer not null default 0;
+alter table public.inventory add column if not exists available_quantity integer generated always as (quantity - reserved) stored;
+
+create or replace function public.admin_set_inventory_quantity(
+  p_product_id text,
+  p_quantity integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_quantity integer;
+  v_available_quantity integer;
+begin
+  if not public.is_sova_admin() then
+    raise exception 'Admin access required to update inventory' using errcode = '42501';
+  end if;
+  if p_product_id is null or btrim(p_product_id) = '' or p_quantity is null or p_quantity < 0 then
+    raise exception 'A product ID and non-negative stock quantity are required' using errcode = '22023';
+  end if;
+
+  insert into public.inventory as stock (product_id, quantity, updated_at)
+  values (p_product_id, p_quantity, now())
+  on conflict (product_id) do update
+    set quantity = excluded.quantity,
+        updated_at = now()
+    where stock.reserved <= excluded.quantity
+  returning stock.quantity, stock.available_quantity
+  into v_quantity, v_available_quantity;
+
+  if not found then
+    raise exception 'Stock cannot be lower than units reserved for pending orders' using errcode = '23514';
+  end if;
+
+  return jsonb_build_object('quantity', v_quantity, 'available_quantity', v_available_quantity);
+end
+$$;
 
 create table if not exists public.carts (
   id uuid primary key default gen_random_uuid(),
@@ -326,6 +394,103 @@ create table if not exists public.cart_items (
   created_at timestamptz not null default now(),
   unique (cart_id, product_id, variant_id)
 );
+
+create or replace function public.admin_remove_product_variants(
+  p_product_id text,
+  p_variant_ids uuid[]
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_variant_count integer;
+  v_selected_count integer;
+  v_remaining_quantity integer;
+  v_quantity integer;
+  v_available_quantity integer;
+begin
+  if not public.is_sova_admin() then
+    raise exception 'Admin access required to remove products or variants' using errcode = '42501';
+  end if;
+  if p_product_id is null or btrim(p_product_id) = '' or p_variant_ids is null then
+    raise exception 'A product ID and explicit variant selection are required' using errcode = '22023';
+  end if;
+
+  perform 1 from public.products where id = p_product_id for update;
+  if not found then
+    raise exception 'Product not found' using errcode = 'P0002';
+  end if;
+  perform 1 from public.product_variants where product_id = p_product_id for update;
+
+  select count(*) into v_variant_count
+  from public.product_variants
+  where product_id = p_product_id;
+  select count(*) into v_selected_count
+  from public.product_variants
+  where product_id = p_product_id and id = any(p_variant_ids);
+
+  if v_selected_count <> cardinality(p_variant_ids) then
+    raise exception 'The selected variant list changed. Refresh and try again' using errcode = '22023';
+  end if;
+  if v_variant_count > 0 and v_selected_count = 0 then
+    raise exception 'Select at least one variant to remove' using errcode = '22023';
+  end if;
+  if exists (
+    select 1 from public.product_variants
+    where product_id = p_product_id and id = any(p_variant_ids) and reserved > 0
+  ) then
+    raise exception 'A selected variant is reserved for a pending order' using errcode = '23514';
+  end if;
+
+  if v_selected_count = v_variant_count then
+    if exists (
+      select 1 from public.inventory
+      where product_id = p_product_id and reserved > 0
+    ) then
+      raise exception 'This product has stock reserved for a pending order' using errcode = '23514';
+    end if;
+    delete from public.products where id = p_product_id;
+    return jsonb_build_object('product_deleted', true, 'deleted_count', v_variant_count);
+  end if;
+
+  if exists (
+    select 1 from public.product_variants
+    where product_id = p_product_id and not (id = any(p_variant_ids))
+      and quantity is null
+  ) then
+    raise exception 'Assign stock quantities to all remaining variants before removing only some variants' using errcode = '23514';
+  end if;
+
+  select coalesce(sum(quantity), 0)::integer into v_remaining_quantity
+  from public.product_variants
+  where product_id = p_product_id and not (id = any(p_variant_ids));
+
+  insert into public.inventory as stock (product_id, quantity, updated_at)
+  values (p_product_id, v_remaining_quantity, now())
+  on conflict (product_id) do update
+    set quantity = excluded.quantity,
+        updated_at = now()
+    where stock.reserved <= excluded.quantity
+  returning stock.quantity, stock.available_quantity
+  into v_quantity, v_available_quantity;
+  if not found then
+    raise exception 'Stock cannot be lower than units reserved for pending orders' using errcode = '23514';
+  end if;
+
+  delete from public.cart_items
+  where product_id = p_product_id and variant_id = any(p_variant_ids);
+  delete from public.product_variants
+  where product_id = p_product_id and id = any(p_variant_ids);
+  return jsonb_build_object(
+    'product_deleted', false,
+    'deleted_count', v_selected_count,
+    'quantity', v_quantity,
+    'available_quantity', v_available_quantity
+  );
+end
+$$;
 
 create table if not exists public.wishlists (
   id uuid primary key default gen_random_uuid(),
@@ -356,6 +521,11 @@ create table if not exists public.order_items (
   created_at timestamptz not null default now()
 );
 alter table public.order_items add column if not exists category_snapshot text;
+alter table public.reviews add column if not exists order_item_id uuid references public.order_items(id) on delete set null;
+alter table public.reviews add column if not exists media_urls text[] not null default '{}';
+create unique index if not exists reviews_order_item_unique_idx
+  on public.reviews (order_item_id)
+  where order_item_id is not null;
 
 create table if not exists public.order_item_costs (
   order_item_id uuid primary key references public.order_items(id) on delete cascade,
@@ -487,6 +657,7 @@ create table if not exists public.promotions (
 create table if not exists public.home_carousel (
   id uuid primary key default gen_random_uuid(),
   image_url text not null check (image_url ~ '^https?://'),
+  link_url text,
   alt_text text not null default '',
   note text not null default '',
   sort_order integer not null default 0,
@@ -494,6 +665,7 @@ create table if not exists public.home_carousel (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.home_carousel add column if not exists link_url text;
 
 create table if not exists public.admin_audit_logs (
   id uuid primary key default gen_random_uuid(),
@@ -866,6 +1038,8 @@ declare
   v_product public.products%rowtype;
   v_variant public.product_variants%rowtype;
   v_quantity integer;
+  v_unit_price numeric(12,2);
+  v_original_unit_price numeric(12,2);
   v_coupon_rate integer := 0;
   v_coupon_minimum numeric(12,2) := 0;
   v_subtotal numeric(12,2) := 0;
@@ -936,6 +1110,18 @@ begin
     for update
   loop
     for v_inventory in
+      select (oi.variant_snapshot ->> 'variant_id')::uuid as variant_id,
+             sum(oi.quantity)::integer as quantity
+      from public.order_items as oi
+      where oi.order_id = v_expired.id
+        and oi.variant_snapshot ->> 'stock_managed' = 'true'
+      group by (oi.variant_snapshot ->> 'variant_id')::uuid
+    loop
+      update public.product_variants
+      set reserved = greatest(0, reserved - v_inventory.quantity)
+      where id = v_inventory.variant_id;
+    end loop;
+    for v_inventory in
       select oi.product_id, sum(oi.quantity)::integer as quantity
       from public.order_items as oi
       where oi.order_id = v_expired.id and oi.product_id is not null
@@ -963,12 +1149,20 @@ begin
     if not found then
       raise exception 'A product is no longer available';
     end if;
+    v_unit_price := v_product.price;
+    v_original_unit_price := v_product.original;
     if nullif(v_line ->> 'variant_id', '') is not null then
       select v.* into v_variant from public.product_variants as v
       where v.id = (v_line ->> 'variant_id')::uuid
-        and v.product_id = v_product.id and v.active;
+        and v.product_id = v_product.id and v.active
+      for share;
       if not found then
         raise exception 'A product variant is no longer available';
+      end if;
+      v_unit_price := v_product.price + v_variant.price_adjustment;
+      v_original_unit_price := greatest(v_product.original, v_unit_price);
+      if v_unit_price <= 0 then
+        raise exception 'A product variant has an invalid price';
       end if;
     end if;
     update public.inventory
@@ -977,11 +1171,20 @@ begin
     if not found then
       raise exception 'Insufficient stock for %', v_product.title;
     end if;
-    v_line_discount := round(v_product.price * v_quantity * v_coupon_rate / 100.0, 2);
+    if nullif(v_line ->> 'variant_id', '') is not null and v_variant.quantity is not null then
+      update public.product_variants
+      set reserved = reserved + v_quantity
+      where id = v_variant.id and quantity - reserved >= v_quantity;
+      if not found then
+        raise exception 'Insufficient stock for % in % / %', v_product.title,
+          coalesce(v_variant.size, 'one size'), coalesce(v_variant.colour, 'standard');
+      end if;
+    end if;
+    v_line_discount := round(v_unit_price * v_quantity * v_coupon_rate / 100.0, 2);
     v_line_tax := case when v_product.tax_rate > 0
-      then round((v_product.price * v_quantity - v_line_discount) * v_product.tax_rate / (100 + v_product.tax_rate), 2)
+      then round((v_unit_price * v_quantity - v_line_discount) * v_product.tax_rate / (100 + v_product.tax_rate), 2)
       else 0 end;
-    v_subtotal := v_subtotal + v_product.price * v_quantity;
+    v_subtotal := v_subtotal + v_unit_price * v_quantity;
     v_discount := v_discount + v_line_discount;
     v_tax := v_tax + v_line_tax;
     v_items := v_items || jsonb_build_array(jsonb_build_object(
@@ -990,11 +1193,17 @@ begin
       'category', v_product.category,
       'sku', v_product.sku,
       'quantity', v_quantity,
-      'unit_price', v_product.price,
-      'original_unit_price', v_product.original,
+      'unit_price', v_unit_price,
+      'original_unit_price', v_original_unit_price,
       'discount_total', v_line_discount,
       'tax_total', v_line_tax,
-      'variant_id', nullif(v_line ->> 'variant_id', '')
+      'variant_id', nullif(v_line ->> 'variant_id', ''),
+      'variant_snapshot', case when nullif(v_line ->> 'variant_id', '') is null then '{}'::jsonb else
+        jsonb_build_object(
+          'variant_id', v_variant.id, 'size', v_variant.size, 'colour', v_variant.colour,
+          'attributes', v_variant.attributes, 'stock_managed', v_variant.quantity is not null
+        )
+      end
     ));
   end loop;
   if v_coupon_rate > 0 and v_subtotal < v_coupon_minimum then
@@ -1020,7 +1229,7 @@ begin
       original_unit_price, selling_unit_price, discount_total, tax_total
     ) values (
       v_order_id, v_line ->> 'product_id', v_line ->> 'title', v_line ->> 'category', v_line ->> 'sku',
-      jsonb_build_object('variant_id', v_line ->> 'variant_id'), (v_line ->> 'quantity')::integer,
+      coalesce(v_line -> 'variant_snapshot', '{}'::jsonb), (v_line ->> 'quantity')::integer,
       (v_line ->> 'original_unit_price')::numeric, (v_line ->> 'unit_price')::numeric,
       (v_line ->> 'discount_total')::numeric, (v_line ->> 'tax_total')::numeric
     ) returning id into v_item_id;
@@ -1054,6 +1263,18 @@ begin
   if not found or v_order.payment_status <> 'Pending' then
     return false;
   end if;
+  for v_inventory in
+    select (oi.variant_snapshot ->> 'variant_id')::uuid as variant_id,
+           sum(oi.quantity)::integer as quantity
+    from public.order_items as oi
+    where oi.order_id = p_order_id
+      and oi.variant_snapshot ->> 'stock_managed' = 'true'
+    group by (oi.variant_snapshot ->> 'variant_id')::uuid
+  loop
+    update public.product_variants
+    set reserved = greatest(0, reserved - v_inventory.quantity)
+    where id = v_inventory.variant_id;
+  end loop;
   for v_inventory in
     select oi.product_id, sum(oi.quantity)::integer as quantity
     from public.order_items as oi
@@ -1101,6 +1322,24 @@ begin
   if v_order.payment_status <> 'Pending' then
     return false;
   end if;
+  for v_item in
+    select (oi.variant_snapshot ->> 'variant_id')::uuid as variant_id,
+           sum(oi.quantity)::integer as quantity
+    from public.order_items as oi
+    where oi.order_id = p_order_id
+      and oi.variant_snapshot ->> 'stock_managed' = 'true'
+    group by (oi.variant_snapshot ->> 'variant_id')::uuid
+  loop
+    update public.product_variants
+    set quantity = quantity - v_item.quantity,
+        reserved = reserved - v_item.quantity
+    where id = v_item.variant_id
+      and quantity >= v_item.quantity
+      and reserved >= v_item.quantity;
+    if not found then
+      raise exception 'Reserved variant stock is no longer available; refund required';
+    end if;
+  end loop;
   for v_item in
     select oi.product_id, sum(oi.quantity)::integer as quantity
     from public.order_items as oi
@@ -1329,12 +1568,22 @@ create policy "Signed-in customers submit reviews" on public.reviews for insert 
   with check (
     user_id = auth.uid()
     and approved = false
+    and order_item_id is not null
+    and cardinality(media_urls) <= 5
+    and not exists (
+      select 1
+      from unnest(media_urls) as media_path(path)
+      where path not like auth.uid()::text || '/' || order_item_id::text || '/%'
+    )
     and exists (
       select 1
-      from public.orders
-      where orders.user_id = auth.uid()
-        and orders.status = 'Delivered'
-        and orders.items @> jsonb_build_array(jsonb_build_object('product_id', product_id))
+      from public.order_items as oi
+      join public.orders as o on o.id = oi.order_id
+      where oi.id = reviews.order_item_id
+        and oi.product_id = reviews.product_id
+        and o.user_id = auth.uid()
+        and lower(o.status) = 'delivered'
+        and lower(o.payment_status) in ('paid', 'captured')
     )
   );
 drop policy if exists "Admin manages reviews" on public.reviews;
@@ -1459,6 +1708,12 @@ create policy "Admin manages product categories" on public.product_categories fo
 drop policy if exists "Admin manages inventory" on public.inventory;
 create policy "Admin manages inventory" on public.inventory for all to authenticated
   using (public.is_sova_admin()) with check (public.is_sova_admin());
+drop policy if exists "Public reads published inventory availability" on public.inventory;
+create policy "Public reads published inventory availability" on public.inventory for select to anon, authenticated
+  using (exists (
+    select 1 from public.products as p
+    where p.id = product_id and p.active and p.status = 'published'
+  ));
 
 drop policy if exists "Users manage own carts" on public.carts;
 create policy "Users manage own carts" on public.carts for all to authenticated
@@ -1614,7 +1869,11 @@ insert into public.categories (name, image_url, sort_order) values
   ('Shoes', 'https://images.unsplash.com/photo-1543163521-1bf539c55dd2?auto=format&fit=crop&w=650&q=80', 2),
   ('Watches', 'https://images.unsplash.com/photo-1524592094714-0f0654e20314?auto=format&fit=crop&w=650&q=80', 3),
   ('Accessories', 'https://images.unsplash.com/photo-1511499767150-a48a237f0083?auto=format&fit=crop&w=650&q=80', 4),
-  ('Clothing', 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=650&q=80', 5)
+  ('Clothing', 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=650&q=80', 5),
+  ('Pants', 'https://images.unsplash.com/photo-1473966968600-fa801b869a1a?auto=format&fit=crop&w=650&q=80', 6),
+  ('Shirts', 'https://images.unsplash.com/photo-1591047139829-d91aecb6caea?auto=format&fit=crop&w=650&q=80', 7),
+  ('Jackets', 'https://images.unsplash.com/photo-1529139574466-a303027c1d8b?auto=format&fit=crop&w=650&q=80', 8),
+  ('Topwear', 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=650&q=80', 9)
 on conflict (name) do update set image_url = coalesce(categories.image_url, excluded.image_url);
 
 insert into public.home_carousel (id, image_url, alt_text, note, sort_order) values
@@ -1658,6 +1917,12 @@ on conflict (id) do update set
   public = excluded.public,
   file_size_limit = excluded.file_size_limit,
   allowed_mime_types = excluded.allowed_mime_types;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('review-media', 'review-media', false, 52428800, array['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime'])
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
 insert into storage.buckets (id, name, public)
 values ('category-images', 'category-images', true), ('promotion-images', 'promotion-images', true), ('home-carousel-images', 'home-carousel-images', true)
 on conflict (id) do nothing;
@@ -1676,6 +1941,46 @@ drop policy if exists "Admin manages product videos" on storage.objects;
 create policy "Admin manages product videos" on storage.objects for all to authenticated
   using (bucket_id = 'product-videos' and public.is_sova_admin())
   with check (bucket_id = 'product-videos' and public.is_sova_admin());
+drop policy if exists "Read approved review media and own uploads" on storage.objects;
+create policy "Read approved review media and own uploads" on storage.objects for select to anon, authenticated
+  using (
+    bucket_id = 'review-media'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or public.is_sova_admin()
+      or exists (
+        select 1
+        from public.reviews as r
+        where r.approved
+          and name = any(r.media_urls)
+      )
+    )
+  );
+drop policy if exists "Verified customers upload review media" on storage.objects;
+create policy "Verified customers upload review media" on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'review-media'
+    and (storage.foldername(name))[1] = auth.uid()::text
+    and exists (
+      select 1
+      from public.order_items as oi
+      join public.orders as o on o.id = oi.order_id
+      where oi.id::text = (storage.foldername(name))[2]
+        and oi.product_id is not null
+        and o.user_id = auth.uid()
+        and lower(o.status) = 'delivered'
+        and lower(o.payment_status) in ('paid', 'captured')
+    )
+  );
+drop policy if exists "Customers delete own review media" on storage.objects;
+create policy "Customers delete own review media" on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'review-media'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+drop policy if exists "Admins delete review media" on storage.objects;
+create policy "Admins delete review media" on storage.objects for delete to authenticated
+  using (bucket_id = 'review-media' and public.is_sova_admin());
 drop policy if exists "Public reads category and promotion images" on storage.objects;
 create policy "Public reads category and promotion images" on storage.objects for select
   using (bucket_id in ('category-images', 'promotion-images', 'home-carousel-images'));
@@ -1705,7 +2010,10 @@ end
 $$;
 
 grant usage on schema public to anon, authenticated;
-grant select on public.categories, public.products, public.product_images, public.product_variants, public.product_categories, public.reviews, public.coupons, public.promotions, public.home_carousel to anon, authenticated;
+grant select on public.categories, public.products, public.product_images, public.product_categories, public.reviews, public.coupons, public.promotions, public.home_carousel to anon, authenticated;
+revoke select on public.product_variants from anon, authenticated;
+grant select (id, product_id, sku, size, colour, attributes, price_adjustment, quantity, available_quantity, active, created_at)
+  on public.product_variants to anon, authenticated;
 grant insert, update, delete on public.categories, public.products, public.product_images, public.product_variants, public.product_categories, public.reviews, public.coupons, public.promotions, public.home_carousel to authenticated;
 grant insert, update, delete on public.product_costs, public.order_item_costs to authenticated;
 grant select, insert on public.user_profiles to authenticated;
@@ -1717,8 +2025,11 @@ grant select, insert, update on public.shipments, public.shipment_events to serv
 grant select on public.user_roles to service_role;
 grant select, insert, update on public.refunds to service_role;
 grant insert on public.admin_audit_logs to service_role;
-grant select on public.product_costs, public.inventory, public.order_items, public.order_item_costs, public.payments, public.shipments, public.shipment_events, public.order_status_history, public.refunds, public.admin_audit_logs to authenticated;
-grant insert, update, delete on public.inventory, public.order_items, public.shipments, public.shipment_events to authenticated;
+grant select on public.product_costs, public.order_items, public.order_item_costs, public.payments, public.shipments, public.shipment_events, public.order_status_history, public.refunds, public.admin_audit_logs to authenticated;
+revoke select on public.inventory from anon, authenticated;
+grant select (product_id, quantity, available_quantity) on public.inventory to anon, authenticated;
+revoke insert, update, delete on public.inventory from public, anon, authenticated;
+grant insert, update, delete on public.order_items, public.shipments, public.shipment_events to authenticated;
 grant select, update on public.orders to authenticated;
 grant select, insert, update, delete on public.team_work_items to authenticated;
 grant select, insert, update on public.support_inbox to authenticated;
@@ -1726,6 +2037,10 @@ grant insert on public.support_inbox to anon;
 grant select on public.team_staff, public.team_activity, public.team_rewards to authenticated;
 grant update on public.team_staff to authenticated;
 grant execute on function public.is_sova_admin() to anon, authenticated;
+revoke all on function public.admin_set_inventory_quantity(text, integer) from public, anon, authenticated;
+grant execute on function public.admin_set_inventory_quantity(text, integer) to authenticated;
+revoke all on function public.admin_remove_product_variants(text, uuid[]) from public, anon, authenticated;
+grant execute on function public.admin_remove_product_variants(text, uuid[]) to authenticated;
 revoke all on function public.is_sova_team_role(text) from public, anon;
 grant execute on function public.is_sova_team_role(text) to authenticated;
 revoke all on function public.team_current_role() from public, anon;

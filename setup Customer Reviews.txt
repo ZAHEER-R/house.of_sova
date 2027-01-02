@@ -1,0 +1,21 @@
+VERIFIED CUSTOMER REVIEWS AND MEDIA
+
+Customer reviews now use the customer's delivered order item as the purchase proof. Review media is uploaded directly to a private Supabase Storage bucket; only approved reviews can be viewed publicly. No customer image/video URL is requested.
+
+## Deploy the database and website
+
+1. In Supabase SQL Editor, run the updated `supabase-setup.sql`. It adds the order-item link and media list to reviews, enforces one review per purchased item, creates the private `review-media` bucket, and applies purchase-aware database and storage policies. The setup is idempotent and keeps existing reviews.
+2. Deploy the updated static site to the production hosting project (Vercel and/or Firebase Hosting, depending on the live domain).
+3. Confirm customers have signed-in storefront accounts and can see their own paid orders.
+
+No new API keys or Edge Function are required. The browser uses the configured Supabase client and the database/storage policies enforce permissions.
+
+## Customer flow
+
+- In **Manage orders**, each product line has **Customer Feedback** and a review action.
+- **Rate and Review** becomes available only when the order is marked **Delivered** and its payment status is **Paid** or **Captured**.
+- A customer can also open the product page and review it if that same eligible purchase exists.
+- One review is allowed for each purchased order item. Customers can attach up to five JPG, PNG, WebP, MP4, WebM, or MOV files. Photo size is limited to 8 MB each; video size to 50 MB each.
+- New reviews stay pending until approved by the administrator. Approved reviews appear in the product's customer-feedback section with verified-purchase marking, rating breakdown, photos, and video playback.
+
+If customers see a missing-schema or upload-policy error, verify the updated SQL completed successfully in the same Supabase project as `supabase-config.js`, then reload the site.

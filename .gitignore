@@ -8,3 +8,5 @@ razorpay-secret.txt
 /supabase/.temp/
 /supabase/.branches/
 /lib/razorpay.txt
+.vercel
+.env*

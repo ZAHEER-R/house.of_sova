@@ -13,7 +13,7 @@ type ShipmentEvent = {
 const apiBase = "https://apiv2.shiprocket.in/v1/external";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -112,6 +112,42 @@ async function fetchTracking(awb: string) {
   throw new Error("Shiprocket authentication expired; try tracking again.");
 }
 
+async function fetchServiceability(pickupPostcode: string, deliveryPostcode: string, weight: number) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const token = await shiprocketToken(attempt > 0);
+    const query = new URLSearchParams({
+      pickup_postcode: pickupPostcode,
+      delivery_postcode: deliveryPostcode,
+      weight: String(weight),
+      cod: "0",
+    });
+    const response = await fetch(`${apiBase}/courier/serviceability/?${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    const payload = await parseJson(response);
+    if (response.status === 401 && attempt === 0) {
+      cachedToken = "";
+      cachedTokenExpiresAt = 0;
+      continue;
+    }
+    if (!response.ok || !isRecord(payload) || !isRecord(payload.data)
+      || !Array.isArray(payload.data.available_courier_companies)) {
+      console.error(`Shiprocket serviceability failed with HTTP ${response.status}.`);
+      throw new Error("Shiprocket could not check delivery availability.");
+    }
+    const couriers = payload.data.available_courier_companies.filter(isRecord);
+    const firstCourier = couriers[0];
+    const days = Number(firstCourier?.estimated_delivery_days);
+    return {
+      available: couriers.length > 0,
+      courier: firstCourier ? text(firstCourier.courier_name) || null : null,
+      estimatedDeliveryDays: Number.isFinite(days) && days > 0 ? days : null,
+    };
+  }
+  throw new Error("Shiprocket authentication expired; try the delivery check again.");
+}
+
 async function normalizeEvents(shipmentId: string, trackingData: JsonObject): Promise<ShipmentEvent[]> {
   const tracks = Array.isArray(trackingData.shipment_track) ? trackingData.shipment_track.filter(isRecord) : [];
   const topLevelActivities = Array.isArray(trackingData.shipment_track_activities)
@@ -143,6 +179,34 @@ Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
 
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid request body." }, 400);
+  }
+
+  if (isRecord(body) && body.action === "serviceability") {
+    const deliveryPostcode = text(body.deliveryPostcode);
+    const pickupPostcode = Deno.env.get("SHIPROCKET_PICKUP_POSTCODE") || "";
+    const weight = body.weight;
+    if (!/^\d{6}$/.test(deliveryPostcode) || typeof weight !== "number"
+      || !Number.isFinite(weight) || weight < 0.01 || weight > 100) {
+      return jsonResponse({ error: "Enter a valid delivery PIN code and product weight." }, 400);
+    }
+    if (!/^\d{6}$/.test(pickupPostcode)
+      || !Deno.env.get("SHIPROCKET_EMAIL") || !Deno.env.get("SHIPROCKET_PASSWORD")) {
+      console.error("Shiprocket serviceability credentials or pickup PIN are not configured.");
+      return jsonResponse({ error: "Shiprocket delivery availability is not configured yet." }, 503);
+    }
+    try {
+      return jsonResponse(await fetchServiceability(pickupPostcode, deliveryPostcode, weight));
+    } catch (error) {
+      console.error("Shiprocket serviceability request failed.", error);
+      return jsonResponse({ error: "Could not contact Shiprocket to check delivery availability." }, 502);
+    }
+  }
+
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -151,12 +215,6 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "Shipment tracking service is not configured." }, 503);
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ error: "Invalid request body." }, 400);
-  }
   const reference = isRecord(body) ? text(body.tracking) : "";
   if (reference.length < 3 || reference.length > 100 || /[\u0000-\u001f]/.test(reference)) {
     return jsonResponse({ error: "Enter a valid order ID or AWB number." }, 400);
